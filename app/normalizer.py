@@ -267,10 +267,43 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         v for v in variants
         if v["language_code"] == "en" or "en" in v.get("multi_languages", [])
     ]
+
+    # Subtitle events are independent of video resolver events. Build one
+    # catalogue from every subtitle location, then offer its English tracks
+    # alongside every English-capable video variant (movie or TV episode).
+    # This intentionally does not require the subtitle and video to share a
+    # resolver ID or to have appeared in the same NDJSON event.
     resolver_subtitles = [
-        track for item in results for track in item["subtitles"]
+        track
+        for item in results
+        for track in item["subtitles"]
     ]
-    all_subtitles = _dedupe_tracks(resolver_subtitles + global_subtitles)
+    variant_subtitles = [
+        track
+        for variant in variants
+        for track in (
+            variant.get("subtitles", [])
+            + variant.get("resolver_subtitles", [])
+        )
+    ]
+    all_subtitles = _dedupe_tracks(
+        resolver_subtitles + variant_subtitles + global_subtitles
+    )
+    english_subtitles = [
+        track for track in all_subtitles
+        if track.get("language_code") == "en"
+    ]
+
+    for variant in english:
+        # Keep variant/resolver-specific fields intact for diagnostics and
+        # compatibility, but expose only English tracks as selectable tracks.
+        variant["available_subtitles"] = english_subtitles.copy()
+        variant["has_subtitles"] = bool(english_subtitles)
+
+    for item in results:
+        item["capabilities"]["has_subtitles"] = any(
+            variant.get("has_subtitles") for variant in item["variants"]
+        )
 
     return {
         "status": "empty" if not results else ("ok" if successful == len(results) else "partial"),
@@ -280,7 +313,7 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         "failed_resolvers": len(results) - successful,
         "total_variants": len(variants),
         "english_variants": len(english),
-        "variants_with_subtitles": sum(1 for v in variants if v["has_subtitles"]),
+        "variants_with_subtitles": sum(1 for v in english if v["has_subtitles"]),
         "results": results,
         "subtitles": all_subtitles,
         "global_subtitles": global_subtitles,
