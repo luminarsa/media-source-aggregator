@@ -14,7 +14,7 @@ logger = logging.getLogger("media-source-aggregator")
 app = FastAPI(
     title=os.getenv("APP_NAME", "Media Source Aggregator"),
     description="TMDB-based multi-resolver source aggregation API.",
-    version="0.2.0",
+    version="0.3.0",
 )
 
 
