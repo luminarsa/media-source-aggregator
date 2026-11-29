@@ -29,7 +29,9 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
     endpoint = os.getenv("ZXC_RACE_URL", "https://zxcstream-mirror.ai.studio/api/goat/race")
     timeout = httpx.Timeout(connect=15, read=90, write=20, pool=15)
     headers = {"Accept": "application/x-ndjson, application/json",
-               "Content-Type": "application/json", "User-Agent": "MediaSourceAggregator/0.2"}
+               "Content-Type": "application/json", "User-Agent": "MediaSourceAggregator/0.2",
+               "Origin": "https://zxcstream-mirror.ai.studio",
+               "Referer": "https://zxcstream-mirror.ai.studio/"}
     if os.getenv("ZXC_COOKIE"):
         headers["Cookie"] = os.environ["ZXC_COOKIE"]
     if os.getenv("ZXC_API_TOKEN"):
