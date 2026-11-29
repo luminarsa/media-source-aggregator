@@ -36,7 +36,7 @@ Subtitle and audio-track URLs receive the same enrichment. Original provider URL
 
 ## Race subtitle and multi-audio handling
 
-The race stream can emit subtitle information in two places: inside an individual resolver result and in a separate `type: "subtitles"` event after the resolver events. Resolver subtitle tracks are retained under each resolver and made available to its variants; global tracks are returned in `global_subtitles` and in the combined top-level `subtitles` collection. Tracks retain their origin and URL details, and distinct files for the same language are preserved.
+The race stream can emit subtitle information in two places: inside an individual resolver result and in a separate `type: "subtitles"` event after the resolver events. Variant-specific tracks, variant-level `resolver_subtitles`, and resolver-wide `subtitles` are merged into each variant's `available_subtitles` without discarding their origin. Global `type: "subtitles"` events remain independent in `global_subtitles` and are included in the combined top-level `subtitles` collection, so the player can pair an external track with any playable video variant without falsely attributing it to a resolver. Tracks retain their origin and URL details, and distinct files for the same language are preserved.
 
 Multi-audio data can appear through separate language-specific entries in `links` / `sources`, through `multiLangs`, and through `dubs`. The normalizer retains these structures and uses them when deriving resolver language capabilities. It does not infer that a single `lang` value describes every audio option in a multi-audio master.
 
