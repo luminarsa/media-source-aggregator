@@ -113,3 +113,66 @@ def test_tv_multi_audio_and_resolver_subtitles_are_preserved():
     assert len(output["subtitles"]) == 4
     assert len(output["english_subtitles"]) == 2
     assert output["upstream_done"]["resolvedCount"] == 1
+
+
+def test_variant_level_resolver_subtitles_are_preserved_and_merged():
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    events = [{
+        "type": "result",
+        "result": {
+            "id": "resolver-with-mixed-subtitles",
+            "success": True,
+            "links": [{
+                "url": "https://cdn.test/movie.m3u8",
+                "quality": "1080p",
+                "lang": "en",
+                "subtitles": [{
+                    "language": "English",
+                    "url": "https://subs.test/variant-en.vtt",
+                }],
+                "resolver_subtitles": [{
+                    "language": "French",
+                    "url": "https://subs.test/resolver-fr.srt",
+                }],
+            }],
+            "subtitles": [{
+                "language": "Spanish",
+                "url": "https://subs.test/resolver-es.srt",
+            }],
+        },
+    }]
+    output = normalize_events(request, events)
+    variant = output["results"][0]["variants"][0]
+    assert {track["language_code"] for track in variant["available_subtitles"]} == {
+        "en", "fr", "es"
+    }
+    assert variant["has_subtitles"] is True
+    assert {track["origin"] for track in variant["available_subtitles"]} == {
+        "variant", "resolver"
+    }
+
+
+def test_global_subtitle_event_is_retained_independently_of_resolver_tracks():
+    request = SourceRequest(tmdbId="66732", mediaType="tv", season=1, episode=1)
+    events = [
+        {"type": "subtitles", "subtitles": [{
+            "id": "episode-en", "language": "English",
+            "url": "https://subs.test/episode-en.srt",
+        }]},
+        {"type": "result", "result": {
+            "id": "episode-source", "success": True,
+            "links": [{
+                "url": "https://cdn.test/episode.m3u8",
+                "quality": "1080p", "lang": "en",
+            }],
+        }},
+        {"type": "done", "total": 1},
+    ]
+    output = normalize_events(request, events)
+    assert len(output["global_subtitles"]) == 1
+    assert output["global_subtitles"][0]["language_code"] == "en"
+    assert output["global_subtitles"][0]["origin"] == "global"
+    # A global subtitle is independently usable, not falsely attributed to
+    # the resolver's video variant.
+    assert output["results"][0]["variants"][0]["has_subtitles"] is False
+    assert output["english_subtitles"][0]["url"] == "https://subs.test/episode-en.srt"
