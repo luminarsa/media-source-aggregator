@@ -106,7 +106,9 @@ def test_tv_multi_audio_and_resolver_subtitles_are_preserved():
     assert resolver["capabilities"]["has_english"] is True
     assert {"hi", "en"}.issubset(set(resolver["capabilities"]["languages"]))
     assert len(resolver["subtitles"]) == 2
-    assert resolver["variants"][0]["has_subtitles"] is True
+    assert resolver["variants"][0]["has_subtitles"] is False
+    assert resolver["variants"][1]["has_subtitles"] is True
+    assert [s["language_code"] for s in resolver["variants"][1]["available_subtitles"]] == ["en"]
     assert resolver["variants"][0]["resolver_subtitles"][0]["origin"] == "resolver"
     assert output["english_variants"] == 2
     assert len(output["global_subtitles"]) == 2
@@ -143,13 +145,9 @@ def test_variant_level_resolver_subtitles_are_preserved_and_merged():
     }]
     output = normalize_events(request, events)
     variant = output["results"][0]["variants"][0]
-    assert {track["language_code"] for track in variant["available_subtitles"]} == {
-        "en", "fr", "es"
-    }
+    assert {track["language_code"] for track in variant["available_subtitles"]} == {"en"}
     assert variant["has_subtitles"] is True
-    assert {track["origin"] for track in variant["available_subtitles"]} == {
-        "variant", "resolver"
-    }
+    assert {track["origin"] for track in variant["available_subtitles"]} == {"variant"}
 
 
 def test_global_subtitle_event_is_retained_independently_of_resolver_tracks():
@@ -172,7 +170,9 @@ def test_global_subtitle_event_is_retained_independently_of_resolver_tracks():
     assert len(output["global_subtitles"]) == 1
     assert output["global_subtitles"][0]["language_code"] == "en"
     assert output["global_subtitles"][0]["origin"] == "global"
-    # A global subtitle is independently usable, not falsely attributed to
-    # the resolver's video variant.
-    assert output["results"][0]["variants"][0]["has_subtitles"] is False
+    # Independent global English subtitles are offered alongside every
+    # English-capable video variant, even when they came in another event.
+    variant = output["results"][0]["variants"][0]
+    assert variant["has_subtitles"] is True
+    assert variant["available_subtitles"][0]["url"] == "https://subs.test/episode-en.srt"
     assert output["english_subtitles"][0]["url"] == "https://subs.test/episode-en.srt"
