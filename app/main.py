@@ -1,6 +1,6 @@
 import os
 import logging
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
@@ -41,7 +41,7 @@ def normalize(payload: IngestRequest):
 
 
 @app.post("/api/sources/ingest-ndjson")
-def ingest_ndjson(payload: SourceRequest, raw_body: str):
+def ingest_ndjson(payload: SourceRequest, raw_body: str = Body(..., media_type="text/plain")):
     """Normalize a supplied NDJSON response body; useful for integration testing."""
     try:
         payload.validate_media_coordinates()
