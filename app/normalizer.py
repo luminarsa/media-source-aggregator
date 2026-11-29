@@ -127,11 +127,10 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
         for x in _as_list(item.get("resolver_subtitles")) if isinstance(x, dict)
     ]
     inherited = resolver_subtitles or []
+    resolver_tracks = _dedupe_tracks(explicit_resolver_subtitles + inherited)
     # Merge instead of using "own OR inherited": a variant can have both
     # variant-specific tracks and resolver-wide tracks.
-    effective_subtitles = _dedupe_tracks(
-        own_subtitles + explicit_resolver_subtitles + inherited
-    )
+    effective_subtitles = _dedupe_tracks(own_subtitles + resolver_tracks)
     audio_raw = _first(item.get("audio"), item.get("audioTracks"), item.get("audio_tracks"), [])
     multi_langs = _language_values(item.get("multiLangs"))
     return {
@@ -147,7 +146,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
             _normalize_track(x, origin="variant_audio") for x in _as_list(audio_raw)
         ],
         "subtitles": own_subtitles,
-        "resolver_subtitles": inherited,
+        "resolver_subtitles": resolver_tracks,
         "available_subtitles": effective_subtitles,
         "has_subtitles": bool(effective_subtitles),
         "metadata": {k: v for k, v in item.items() if k not in {
