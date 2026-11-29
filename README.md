@@ -34,6 +34,12 @@ Each resolver remains a separate entry in `results`. Every video `variant` keeps
 
 Subtitle and audio-track URLs receive the same enrichment. Original provider URL fields are never overwritten. Language codes and resolver capability summaries are additive. Response counters include total variants, English variants, and variants carrying subtitles.
 
+## Race subtitle and multi-audio handling
+
+The race stream can emit subtitle information in two places: inside an individual resolver result and in a separate `type: "subtitles"` event after the resolver events. Resolver subtitle tracks are retained under each resolver and made available to its variants; global tracks are returned in `global_subtitles` and in the combined top-level `subtitles` collection. Tracks retain their origin and URL details, and distinct files for the same language are preserved.
+
+Multi-audio data can appear through separate language-specific entries in `links` / `sources`, through `multiLangs`, and through `dubs`. The normalizer retains these structures and uses them when deriving resolver language capabilities. It does not infer that a single `lang` value describes every audio option in a multi-audio master.
+
 ## Playback contract
 
 The scraper deliberately does not probe every media URL. Signed URLs can expire, require headers, or only work through their proxy; probing every URL during aggregation would add latency and consume provider bandwidth. The player should perform bounded concurrent health checks and rank sources using actual playback results.

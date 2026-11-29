@@ -69,3 +69,47 @@ def test_subtitle_tracks_are_enriched_and_english_is_detected():
     assert variant["subtitles"][0]["url_details"]["upstream_url"] == "https://cdn.example/en.vtt"
     assert output["english_variants"] == 1
     assert output["variants_with_subtitles"] == 1
+
+
+def test_tv_multi_audio_and_resolver_subtitles_are_preserved():
+    request = SourceRequest(tmdbId="66732", mediaType="tv", season=1, episode=1)
+    events = [
+        {"type": "result", "result": {
+            "id": "nx-orion", "resolveEngine": "nxsha", "success": True,
+            "links": [
+                {"link": "/api/stream/proxy?url=https%3A%2F%2Fcdn.test%2Fhi.m3u8",
+                 "type": "hls", "quality": "480p", "lang": "hi"},
+                {"link": "/api/stream/proxy?url=https%3A%2F%2Fcdn.test%2Fen.m3u8",
+                 "type": "hls", "quality": "480p", "lang": "en"},
+            ],
+            "sources": [{
+                "id": "orion-1", "url": "/api/stream/proxy?url=https%3A%2F%2Fcdn.test%2Fmaster.m3u8",
+                "lang": "hi", "langName": "Hindi", "multiLangs": ["hi", "en"],
+            }],
+            "dubs": [
+                {"lang": "hi", "name": "Hindi dub"},
+                {"lang": "en", "name": "English dub"},
+            ],
+            "subtitles": [
+                {"language": "English", "url": "/api/stream/proxy?url=https%3A%2F%2Fcdn.test%2Fresolver-en.srt"},
+                {"language": "Français", "url": "/api/stream/proxy?url=https%3A%2F%2Fcdn.test%2Fresolver-fr.srt"},
+            ],
+        }},
+        {"type": "subtitles", "subtitles": [
+            {"id": "episode-en-0", "language": "English", "url": "https://subs.test/episode-en.srt"},
+            {"id": "episode-fr-1", "language": "French", "url": "https://subs.test/episode-fr.srt"},
+        ]},
+        {"type": "done", "total": 1, "resolvedCount": 1},
+    ]
+    output = normalize_events(request, events)
+    resolver = output["results"][0]
+    assert resolver["capabilities"]["has_english"] is True
+    assert {"hi", "en"}.issubset(set(resolver["capabilities"]["languages"]))
+    assert len(resolver["subtitles"]) == 2
+    assert resolver["variants"][0]["has_subtitles"] is True
+    assert resolver["variants"][0]["resolver_subtitles"][0]["origin"] == "resolver"
+    assert output["english_variants"] == 2
+    assert len(output["global_subtitles"]) == 2
+    assert len(output["subtitles"]) == 4
+    assert len(output["english_subtitles"]) == 2
+    assert output["upstream_done"]["resolvedCount"] == 1

@@ -1,6 +1,7 @@
 import os
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
+
 from app.schemas import SourceRequest
 
 
@@ -16,11 +17,15 @@ def _language_code(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     value = value.strip().lower().replace("_", "-")
-    aliases = {"english": "en", "eng": "en", "en-us": "en", "en-gb": "en",
-               "spanish": "es", "french": "fr", "german": "de", "deutsch": "de",
-               "portuguese": "pt", "japanese": "ja", "korean": "ko",
-               "italian": "it", "russian": "ru", "arabic": "ar",
-               "hindi": "hi", "chinese": "zh"}
+    aliases = {
+        "english": "en", "eng": "en", "en-us": "en", "en-gb": "en",
+        "spanish": "es", "french": "fr", "german": "de", "deutsch": "de",
+        "portuguese": "pt", "português": "pt", "japanese": "ja",
+        "korean": "ko", "italian": "it", "russian": "ru", "arabic": "ar",
+        "hindi": "hi", "chinese": "zh", "中文": "zh",
+        "filipino": "fil", "indonesian": "id", "swedish": "sv",
+        "dutch": "nl", "turkish": "tr", "thai": "th", "vietnamese": "vi",
+    }
     return aliases.get(value, value.split("-", 1)[0])
 
 
@@ -62,67 +67,143 @@ def describe_url(value: Any) -> dict[str, Any]:
         if item["url"] not in seen:
             seen.add(item["url"])
             unique.append(item)
-    return {"original_url": original,
-            "proxy_url": absolute if is_proxy or raw.startswith("/") else None,
-            "upstream_url": upstream, "playback_candidates": unique,
-            "url_kind": "zxc_proxy" if is_proxy else ("direct" if _http_url(raw) else "unknown")}
+    return {
+        "original_url": original,
+        "proxy_url": absolute if is_proxy or raw.startswith("/") else None,
+        "upstream_url": upstream,
+        "playback_candidates": unique,
+        "url_kind": "zxc_proxy" if is_proxy else ("direct" if _http_url(raw) else "unknown"),
+    }
 
 
-def _normalize_track(item: Any) -> Any:
+def _normalize_track(item: Any, *, origin: str | None = None) -> Any:
     if not isinstance(item, dict):
         return item
     track = dict(item)
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     if url is not None:
+        track["url"] = url
         track["url_details"] = describe_url(url)
-    language = _first(item.get("lang"), item.get("language"), item.get("languageCode"))
+    language = _first(
+        item.get("language"), item.get("lang"), item.get("languageCode"),
+        item.get("language_code"), item.get("langName"), item.get("name"),
+    )
     if language is not None:
         track["language"] = language
         track["language_code"] = _language_code(language)
+        track["language_name"] = _first(
+            item.get("language_name"), item.get("languageName"),
+            item.get("langName"), item.get("label"), language,
+        )
+    if origin:
+        track["origin"] = origin
     return track
 
 
-def _variant(item: dict[str, Any]) -> dict[str, Any]:
+def _language_values(value: Any) -> list[str]:
+    values = []
+    for item in _as_list(value):
+        if isinstance(item, dict):
+            raw = _first(item.get("language"), item.get("lang"), item.get("code"),
+                         item.get("languageCode"), item.get("label"), item.get("name"))
+        else:
+            raw = item
+        code = _language_code(raw)
+        if code and code not in values:
+            values.append(code)
+    return values
+
+
+def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     language = _first(item.get("lang"), item.get("language"))
-    subtitles = [_normalize_track(x) for x in _as_list(item.get("subtitles"))]
+    own_subtitles = [
+        _normalize_track(x, origin="variant")
+        for x in _as_list(item.get("subtitles")) if isinstance(x, dict)
+    ]
+    inherited = resolver_subtitles or []
+    effective_subtitles = own_subtitles or inherited
+    audio_raw = _first(item.get("audio"), item.get("audioTracks"), item.get("audio_tracks"), [])
+    multi_langs = _language_values(item.get("multiLangs"))
     return {
-        "url": url, "url_details": describe_url(url),
+        "url": url,
+        "url_details": describe_url(url),
         "quality": _first(item.get("quality"), item.get("resolution")),
-        "type": item.get("type"), "language": language,
+        "type": item.get("type"),
+        "language": language,
         "language_name": _first(item.get("langName"), item.get("languageName")),
         "language_code": _language_code(language),
-        "audio_tracks": [_normalize_track(x) for x in _as_list(_first(item.get("audio"), item.get("audioTracks"), []))],
-        "subtitles": subtitles, "has_subtitles": bool(subtitles),
+        "multi_languages": multi_langs,
+        "audio_tracks": [
+            _normalize_track(x, origin="variant_audio") for x in _as_list(audio_raw)
+        ],
+        "subtitles": own_subtitles,
+        "resolver_subtitles": inherited,
+        "available_subtitles": effective_subtitles,
+        "has_subtitles": bool(effective_subtitles),
         "metadata": {k: v for k, v in item.items() if k not in {
             "url", "link", "file", "src", "quality", "resolution", "type", "lang",
-            "language", "langName", "languageName", "audio", "audioTracks", "subtitles"}},
+            "language", "langName", "languageName", "audio", "audioTracks",
+            "audio_tracks", "subtitles",
+        }},
     }
 
 
 def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
-    variants = [_variant(x) for x in _as_list(raw.get("links")) if isinstance(x, dict)]
+    resolver_id = raw.get("id")
+    subtitles = [
+        _normalize_track(x, origin="resolver")
+        for x in _as_list(raw.get("subtitles")) if isinstance(x, dict)
+    ]
+    variants = [
+        _variant(x, subtitles)
+        for x in _as_list(raw.get("links")) if isinstance(x, dict)
+    ]
     if _first(raw.get("link"), raw.get("url")) and not variants:
-        variants = [_variant(raw)]
-    variants.extend(_variant(x) for x in _as_list(raw.get("sources")) if isinstance(x, dict))
-    subtitles = [_normalize_track(x) for x in _as_list(raw.get("subtitles"))]
-    dubs = [_normalize_track(x) for x in _as_list(raw.get("dubs"))]
-    known = {"id", "upstreamId", "resolveEngine", "engineTag", "label", "success",
-             "error", "message", "link", "url", "links", "sources", "subtitles", "dubs", "type"}
-    languages = list(dict.fromkeys(v["language_code"] for v in variants if v["language_code"]))
-    for dub in dubs:
-        if isinstance(dub, dict):
-            code = _language_code(_first(dub.get("language"), dub.get("lang"), dub.get("label")))
+        variants = [_variant(raw, subtitles)]
+    variants.extend(
+        _variant(x, subtitles)
+        for x in _as_list(raw.get("sources")) if isinstance(x, dict)
+    )
+    dubs = [
+        _normalize_track(x, origin="resolver_dub")
+        for x in _as_list(raw.get("dubs")) if isinstance(x, dict)
+    ]
+
+    languages: list[str] = []
+    for variant in variants:
+        for code in [variant.get("language_code"), *variant.get("multi_languages", [])]:
             if code and code not in languages:
                 languages.append(code)
+        for track in variant.get("audio_tracks", []):
+            code = track.get("language_code") if isinstance(track, dict) else None
+            if code and code not in languages:
+                languages.append(code)
+    for dub in dubs:
+        code = dub.get("language_code") if isinstance(dub, dict) else None
+        if code and code not in languages:
+            languages.append(code)
+
+    known = {
+        "id", "upstreamId", "resolveEngine", "engineTag", "label", "success",
+        "error", "message", "link", "url", "links", "sources", "subtitles",
+        "dubs", "type",
+    }
     return {
-        "id": raw.get("id"), "upstream_id": raw.get("upstreamId"),
-        "resolve_engine": raw.get("resolveEngine"), "engine_tag": raw.get("engineTag"),
-        "label": raw.get("label"), "success": bool(raw.get("success", bool(variants))),
-        "error": _first(raw.get("error"), raw.get("message")), "format": raw.get("type"),
-        "variants": variants, "subtitles": subtitles, "dubs": dubs,
+        "id": resolver_id,
+        "upstream_id": raw.get("upstreamId"),
+        "resolve_engine": raw.get("resolveEngine"),
+        "engine_tag": raw.get("engineTag"),
+        "label": raw.get("label"),
+        "success": bool(raw.get("success", bool(variants))),
+        "error": _first(raw.get("error"), raw.get("message")),
+        "format": raw.get("type", raw.get("typeName")),
+        "variants": variants,
+        "subtitles": subtitles,
+        "dubs": dubs,
         "capabilities": {
-            "languages": languages, "has_english": "en" in languages,
+            "languages": languages,
+            "has_english": "en" in languages,
             "has_subtitles": bool(subtitles) or any(v["has_subtitles"] for v in variants),
             "qualities": list(dict.fromkeys(v["quality"] for v in variants if v["quality"])),
             "formats": list(dict.fromkeys(v["type"] for v in variants if v["type"])),
@@ -131,13 +212,38 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _dedupe_tracks(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate exact subtitle URLs while keeping distinct files for one language."""
+    output, seen = [], set()
+    for track in tracks:
+        key = (track.get("url"), track.get("language_code"))
+        if not track.get("url"):
+            key = (None, track.get("id"), track.get("language_code"), len(output))
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(track)
+    return output
+
+
 def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> dict[str, Any]:
-    results, done = [], None
+    results: list[dict[str, Any]] = []
+    global_subtitles: list[dict[str, Any]] = []
+    done = None
+
     for event in events:
         event_type = str(event.get("type", event.get("event", ""))).lower()
         if event_type == "done":
             done = event
             continue
+        if event_type == "subtitles":
+            payload = event.get("subtitles", event.get("tracks", event.get("data", [])))
+            global_subtitles.extend(
+                _normalize_track(x, origin="global")
+                for x in _as_list(payload) if isinstance(x, dict)
+            )
+            continue
+
         payload = event.get("result")
         if not isinstance(payload, dict):
             payload = event.get("data") if isinstance(event.get("data"), dict) else event
@@ -145,17 +251,35 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
             key in payload for key in ("resolveEngine", "upstreamId", "links", "sources")
         ):
             results.append(normalize_result(payload))
+
+    global_subtitles = _dedupe_tracks(global_subtitles)
     successful = sum(1 for item in results if item["success"])
     variants = [v for item in results for v in item["variants"]]
-    english = [v for v in variants if v["language_code"] == "en"]
+    english = [
+        v for v in variants
+        if v["language_code"] == "en" or "en" in v.get("multi_languages", [])
+    ]
+    resolver_subtitles = [
+        track for item in results for track in item["subtitles"]
+    ]
+    all_subtitles = _dedupe_tracks(resolver_subtitles + global_subtitles)
+
     return {
         "status": "empty" if not results else ("ok" if successful == len(results) else "partial"),
         "request": request.model_dump(by_alias=True, exclude_none=True),
-        "total_resolvers": len(results), "successful_resolvers": successful,
-        "failed_resolvers": len(results) - successful, "total_variants": len(variants),
+        "total_resolvers": len(results),
+        "successful_resolvers": successful,
+        "failed_resolvers": len(results) - successful,
+        "total_variants": len(variants),
         "english_variants": len(english),
         "variants_with_subtitles": sum(1 for v in variants if v["has_subtitles"]),
         "results": results,
+        "subtitles": all_subtitles,
+        "global_subtitles": global_subtitles,
+        "subtitle_count": len(all_subtitles),
+        "english_subtitles": [
+            track for track in all_subtitles if track.get("language_code") == "en"
+        ],
         "message": "No resolver results were received." if not results else None,
         "upstream_done": done,
     }
