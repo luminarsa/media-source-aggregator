@@ -3,6 +3,7 @@ import logging
 from typing import Literal
 
 from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
@@ -15,6 +16,22 @@ app = FastAPI(
     title=os.getenv("APP_NAME", "Media Source Aggregator"),
     description="TMDB-based multi-resolver source aggregation API.",
     version="0.3.0",
+)
+
+# The standalone player is hosted on a different Render origin. Allow its
+# browser GET requests to the catalogue API; origins can be restricted in
+# Render with CORS_ALLOW_ORIGINS as a comma-separated list.
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOW_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["*"],
 )
 
 
