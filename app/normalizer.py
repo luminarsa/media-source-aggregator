@@ -294,11 +294,16 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         if track.get("language_code") == "en"
     ]
 
-    for variant in english:
+    english_variant_ids = {id(variant) for variant in english}
+    for variant in variants:
         # Keep variant/resolver-specific fields intact for diagnostics and
-        # compatibility, but expose only English tracks as selectable tracks.
-        variant["available_subtitles"] = english_subtitles.copy()
-        variant["has_subtitles"] = bool(english_subtitles)
+        # compatibility. Selectable tracks are paired at the language level:
+        # English tracks accompany English-capable video variants only.
+        if id(variant) in english_variant_ids:
+            variant["available_subtitles"] = english_subtitles.copy()
+        else:
+            variant["available_subtitles"] = []
+        variant["has_subtitles"] = bool(variant["available_subtitles"])
 
     for item in results:
         item["capabilities"]["has_subtitles"] = any(
