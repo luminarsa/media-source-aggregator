@@ -1,6 +1,7 @@
 import os
 import logging
-from fastapi import Body, FastAPI, HTTPException
+from typing import Literal
+from fastapi import Body, FastAPI, HTTPException, Query
 from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
@@ -41,9 +42,18 @@ def normalize(payload: IngestRequest):
 
 
 @app.post("/api/sources/ingest-ndjson")
-def ingest_ndjson(payload: SourceRequest, raw_body: str = Body(..., media_type="text/plain")):
+def ingest_ndjson(
+    tmdbId: str = Query(...),
+    mediaType: Literal["movie", "tv"] = Query(...),
+    raw_body: str = Body(..., media_type="text/plain"),
+    season: int | None = Query(default=None),
+    episode: int | None = Query(default=None),
+):
     """Normalize a supplied NDJSON response body; useful for integration testing."""
     try:
+        payload = SourceRequest(
+            tmdbId=tmdbId, mediaType=mediaType, season=season, episode=episode
+        )
         payload.validate_media_coordinates()
         events = parse_ndjson(raw_body)
         return normalize_events(payload, events)
