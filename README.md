@@ -1,27 +1,43 @@
 # Media Source Aggregator
 
-FastAPI service for accepting TMDB movie/TV identifiers and preserving multi-resolver source responses in a consistent JSON format.
+FastAPI service that accepts TMDB movie or TV episode identifiers, calls the configured ZXC race endpoint, reads its NDJSON result stream, and returns a normalized JSON catalogue. Each resolver remains a separate result; its quality variants, audio tracks and subtitles remain nested under it.
 
-## Deploy on Render
+## Render deployment
 
-This repository includes `render.yaml`. Create a new **Blueprint** in Render and select this repository, or create a Python web service with:
+Create a Render Blueprint from this repository, or a Python web service:
 
 - Build: `pip install -r requirements.txt`
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check: `/health`
 
-## Endpoints
+Set these Render environment variables if required:
+
+- `ZXC_RACE_URL`: defaults to `https://zxcstream-mirror.ai.studio/api/goat/race`
+- `ZXC_COOKIE`: optional server-side cookie string, only if the ZXC endpoint requires it. Add it as a Render secret; never commit it.
+- `ZXC_API_TOKEN`: optional bearer token if configured by the ZXC server.
+
+## Live endpoints
+
+- `GET /api/sources/movie/{tmdb_id}`
+- `GET /api/sources/tv/{tmdb_id}/{season}/{episode}`
+
+Examples:
+
+- `/api/sources/movie/128`
+- `/api/sources/tv/66732/1/1`
+
+## Utilities
 
 - `GET /` — service information
 - `GET /health` — health check
-- `GET /docs` — interactive API documentation
-- `GET /api/sources/demo/movie/128` — safe sample movie response
-- `GET /api/sources/demo/tv/66732?season=1&episode=1` — safe sample TV response
-- `POST /api/sources/normalize` — normalize JSON event arrays
-- `POST /api/sources/ingest-ndjson` — normalize a supplied NDJSON body
+- `GET /docs` — interactive API docs
+- `GET /api/sources/demo/movie/128` — offline response fixture
+- `GET /api/sources/demo/tv/66732?season=1&episode=1` — offline TV fixture
+- `POST /api/sources/normalize` — normalize JSON events
+- `POST /api/sources/ingest-ndjson?tmdbId=128&mediaType=movie` — normalize raw NDJSON
 
-The normalizer keeps each resolver as its own result and its quality/audio/subtitle variants nested beneath it. Failed resolver records are retained.
+The live client streams the response from ZXC and collects all NDJSON events before returning JSON. It does not use browser automation or scrape the player page. If ZXC requires a browser session credential, configure it privately in Render.
 
-## Live upstream integration
+## Playback note
 
-Live source fetching is intentionally not enabled in this initial scaffold. Configure and enable an upstream adapter only after confirming that the operator is authorized to access and redistribute the returned streams. Do not place browser session cookies or personal credentials in source code or commit them to Git.
+The response preserves stream and subtitle URLs as returned by ZXC. HLS master playlists can expose their own quality levels; the aggregator does not download or rewrite the media.
