@@ -1,18 +1,20 @@
 import os
 import logging
 from typing import Literal
+
 from fastapi import Body, FastAPI, HTTPException, Query
 from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
+from app.zxc_client import fetch_zxc_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
 
 app = FastAPI(
     title=os.getenv("APP_NAME", "Media Source Aggregator"),
-    description="TMDB-based source aggregation API with NDJSON ingestion and resolver-preserving normalization.",
-    version="0.1.0",
+    description="TMDB-based multi-resolver source aggregation API.",
+    version="0.2.0",
 )
 
 
@@ -49,21 +51,46 @@ def ingest_ndjson(
     season: int | None = Query(default=None),
     episode: int | None = Query(default=None),
 ):
-    """Normalize a supplied NDJSON response body; useful for integration testing."""
     try:
-        payload = SourceRequest(
+        request = SourceRequest(
             tmdbId=tmdbId, mediaType=mediaType, season=season, episode=episode
         )
-        payload.validate_media_coordinates()
-        events = parse_ndjson(raw_body)
-        return normalize_events(payload, events)
+        request.validate_media_coordinates()
+        return normalize_events(request, parse_ndjson(raw_body))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/sources/movie/{tmdb_id}")
+async def movie_sources(tmdb_id: str):
+    try:
+        request = SourceRequest(tmdbId=tmdb_id, mediaType="movie")
+        request.validate_media_coordinates()
+        return await fetch_zxc_sources(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        logger.exception("ZXC movie source request failed")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@app.get("/api/sources/tv/{tmdb_id}/{season}/{episode}")
+async def tv_sources(tmdb_id: str, season: int, episode: int):
+    try:
+        request = SourceRequest(
+            tmdbId=tmdb_id, mediaType="tv", season=season, episode=episode
+        )
+        request.validate_media_coordinates()
+        return await fetch_zxc_sources(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        logger.exception("ZXC TV source request failed")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
 @app.get("/api/sources/demo/{media_type}/{tmdb_id}")
 def demo(media_type: str, tmdb_id: str, season: int | None = None, episode: int | None = None):
-    """Safe demo fixture showing the response contract without fetching media."""
     request_data = {"tmdbId": tmdb_id, "mediaType": media_type}
     if season is not None:
         request_data["season"] = season
@@ -81,18 +108,20 @@ def demo(media_type: str, tmdb_id: str, season: int | None = None, episode: int 
             "resolveEngine": "demo-engine", "engineTag": "DEMO",
             "label": "Demo resolver with multiple variants", "success": True,
             "links": [
-                {"quality": "1080p", "type": "hls", "lang": "en", "langName": "English",
-                 "subtitles": [{"language": "en", "label": "English"}]},
-                {"quality": "720p", "type": "hls", "lang": "en", "langName": "English"}
+                {"url": "https://example.invalid/master.m3u8", "quality": "1080p",
+                 "type": "hls", "lang": "en", "langName": "English"},
+                {"url": "https://example.invalid/720.m3u8", "quality": "720p",
+                 "type": "hls", "lang": "en", "langName": "English"}
             ],
-            "subtitles": [{"language": "en", "label": "English", "default": True}],
+            "subtitles": [{"url": "https://example.invalid/en.vtt",
+                           "language": "en", "label": "English", "default": True}],
             "dubs": [{"language": "en", "label": "English"}]
         }},
         {"type": "result", "result": {
             "id": "demo-resolver-b", "upstreamId": "demo-b",
             "resolveEngine": "demo-engine", "engineTag": "DEMO",
             "label": "Demo resolver unavailable", "success": False,
-            "error": "This is a demonstration failure; no upstream was contacted."
+            "error": "Demonstration failure; no upstream was contacted."
         }},
         {"type": "done", "total": 2}
     ]
