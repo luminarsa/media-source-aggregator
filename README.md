@@ -55,3 +55,39 @@ For adaptive playback, use the HLS master playlist's rendition information where
 - `POST /api/sources/ingest-ndjson?tmdbId=128&mediaType=movie`
 
 Run tests with `pytest`.
+
+## Source catalogue caching (player-compatible)
+
+The movie and TV source endpoints now use a cache-first resolution layer. **The public JSON response shape is unchanged**: cache hits, stale-cache hits, and fresh resolver results all return the same normalized catalogue structure as before. No new fields are added to the source response, and the existing endpoint paths remain the same.
+
+Cache identity is based on TMDB coordinates:
+
+- Movie: `movie:{tmdb_id}`
+- TV episode: `tv:{tmdb_id}:{season}:{episode}`
+
+When Redis is configured, catalogues are shared across aggregator instances. Defaults:
+
+- Fresh cache lifetime: 300 seconds (`CACHE_TTL_SECONDS`)
+- Additional stale-while-revalidate window: 300 seconds (`CACHE_STALE_TTL_SECONDS`)
+
+A fresh hit returns immediately. During the stale window, the existing catalogue is returned immediately while a background refresh runs. Concurrent requests for the same uncached title are coalesced within a worker, and a Redis lock prevents separate Render instances from launching duplicate races for the same title. Empty/failed catalogues are not cached.
+
+### Configure Redis on Render
+
+1. Create a Render Key Value instance (or use a compatible Redis service).
+2. Copy its **internal Redis URL**.
+3. Add `REDIS_URL` to the aggregator web service environment.
+4. Optionally set `CACHE_TTL_SECONDS=300` and `CACHE_STALE_TTL_SECONDS=300`.
+5. Redeploy the aggregator.
+
+Without `REDIS_URL`, the service remains functional and uses a small in-process cache. That fallback is not shared between instances and is lost on restart, so Redis is recommended for production.
+
+The short default TTL is intentional: resolver playback URLs can be signed or expire. Do not set long cache lifetimes until the relevant providers' URL expiry behaviour is understood. Stale results are retained only for the additional configured window, and the background refresh replaces them when successful.
+
+### Important cold-cache limitation
+
+The existing endpoint still returns a complete JSON catalogue. To preserve that contract and keep the player untouched, a cold-cache request still waits for the upstream ZXC race to finish. This release improves repeat requests, stale requests, and concurrent duplicate requests; it does not send partial JSON or change the player's response expectations. True time-to-first-source delivery would require a separate streaming/job API and a player integration, so it is deliberately not enabled in this compatibility-focused change.
+
+### Performance logs
+
+The service logs cache hits, stale hits, coalesced requests, and full resolution duration with resolver and variant counts. These timings can be compared against player startup measurements to establish the actual cache benefit.
