@@ -19,7 +19,7 @@ logger = logging.getLogger("media-source-aggregator")
 app = FastAPI(
     title=os.getenv("APP_NAME", "Media Source Aggregator"),
     description="TMDB-based multi-resolver source aggregation API.",
-    version="0.4.0",
+    version="0.3.0",
 )
 
 # The standalone player is hosted on a different Render origin. Allow its
@@ -142,7 +142,7 @@ async def _get_sources(request: SourceRequest) -> dict:
             # Another Render instance is resolving the same item. Wait briefly
             # for its result rather than launching another expensive resolver race.
             wait_started = time.perf_counter()
-            while time.perf_counter() - wait_started < 25:
+            while time.perf_counter() - wait_started < 100:
                 await asyncio.sleep(0.25)
                 cached = await cache.get_fresh(key)
                 if cached is not None:
