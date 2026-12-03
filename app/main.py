@@ -1,6 +1,4 @@
 import asyncio
-import hashlib
-import json
 import logging
 import os
 import time
@@ -47,9 +45,11 @@ _background_refreshes: set[asyncio.Task] = set()
 
 
 def _cache_key(request: SourceRequest) -> str:
-    identity = request.model_dump(by_alias=True, exclude_none=True)
-    encoded = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    # TMDB coordinates are the canonical identity. Titles/date metadata can
+    # differ between callers but must not fragment the same movie/episode cache.
+    if request.media_type == "tv":
+        return f"tv:{request.tmdb_id}:{request.season}:{request.episode}"
+    return f"movie:{request.tmdb_id}"
 
 
 def _lock_for(key: str) -> asyncio.Lock:
