@@ -82,6 +82,11 @@ async def set_value(key: str, value: dict[str, Any]) -> None:
     payload = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
     now = time.monotonic()
     _LOCAL[key] = (now + fresh_ttl, now + fresh_ttl + stale_ttl, value)
+    # Keep the no-Redis fallback bounded so a long-lived worker cannot grow
+    # without limit as users request many distinct titles.
+    max_entries = max(25, int(os.getenv("LOCAL_CACHE_MAX_ENTRIES", "500")))
+    while len(_LOCAL) > max_entries:
+        _LOCAL.pop(next(iter(_LOCAL)))
 
     client = _redis()
     if client is not None:
