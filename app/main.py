@@ -13,6 +13,7 @@ from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
 from app.vidlink_client import fetch_vidlink_sources
+from app.vivarium_client import fetch_vivarium_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -140,11 +141,12 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     outcomes = await asyncio.gather(
         fetch_zxc_sources(request),
         fetch_vidlink_sources(request),
+        fetch_vivarium_sources(request),
         return_exceptions=True,
     )
     catalogues = []
     errors = []
-    for name, outcome in zip(("zxc", "vidlink"), outcomes):
+    for name, outcome in zip(("zxc", "vidlink", "vivarium"), outcomes):
         if isinstance(outcome, Exception):
             errors.append(f"{name}: {outcome}")
             logger.warning(
