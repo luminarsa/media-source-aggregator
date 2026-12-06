@@ -8,6 +8,7 @@ decodes the site's encrypted/blob relay.
 import asyncio
 import logging
 import re
+import sys
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -168,13 +169,11 @@ async def _read_master_metadata(page, url: str, headers: dict[str, str]) -> dict
     return {"available_qualities": [], "audio_tracks": []}
 
 
-async def _resolve_page(page_url: str) -> list[dict[str, Any]]:
-    captured: list[Any] = []
-    results: list[dict[str, Any]] = []
-    seen_urls: set[str] = set()
 
-    async with async_playwright() as playwright:
-        browser = await playwright.chromium.launch(
+async def _launch_chromium(playwright):
+    """Launch Chromium, installing the matching headless shell if Render lacks it."""
+    try:
+        return await playwright.chromium.launch(
             headless=True,
             args=[
                 "--no-sandbox",
@@ -184,6 +183,45 @@ async def _resolve_page(page_url: str) -> list[dict[str, Any]]:
                 "--renderer-process-limit=1",
             ],
         )
+    except Exception as exc:
+        message = str(exc)
+        if "Executable doesn't exist" not in message and "Please run the following command" not in message:
+            raise
+        logger.warning("vivarium_chromium_missing installing_matching_headless_shell")
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "playwright", "install", "chromium", "--only-shell",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(), timeout=240)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.communicate()
+            raise RuntimeError("Timed out installing Chromium headless shell") from exc
+        if process.returncode != 0:
+            tail = output.decode("utf-8", errors="replace")[-3000:]
+            raise RuntimeError(f"Chromium installation failed: {tail}") from exc
+        logger.info("vivarium_chromium_install_complete")
+        return await playwright.chromium.launch(
+            headless=True,
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--disable-gpu",
+                "--no-zygote",
+                "--renderer-process-limit=1",
+            ],
+        )
+
+
+async def _resolve_page(page_url: str) -> list[dict[str, Any]]:
+    captured: list[Any] = []
+    results: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+
+    async with async_playwright() as playwright:
+        browser = await _launch_chromium(playwright)
         try:
             context = await browser.new_context(
                 ignore_https_errors=False,
