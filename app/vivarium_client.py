@@ -33,10 +33,10 @@ def build_vivarium_page_url(request: SourceRequest) -> str:
     base = "https://vivarium.st"
     if request.media_type == "tv":
         return (
-            f"{base}/s/j-{request.tmdb_id}?w=1"
+            f"{base}/s/{request.tmdb_id}?w=1"
             f"&s={request.season}&e={request.episode}"
         )
-    return f"{base}/m/{request.tmdb_id}?w=1"
+    return f"{base}/m/{request.tmdb_id}"
 
 
 def _is_hls_request(url: str) -> bool:
