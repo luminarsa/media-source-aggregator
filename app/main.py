@@ -12,6 +12,7 @@ from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
+from app.vidlink_client import fetch_vidlink_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -19,7 +20,7 @@ logger = logging.getLogger("media-source-aggregator")
 app = FastAPI(
     title=os.getenv("APP_NAME", "Media Source Aggregator"),
     description="TMDB-based multi-resolver source aggregation API.",
-    version="0.3.0",
+    version="0.4.0",
 )
 
 # The standalone player is hosted on a different Render origin. Allow its
@@ -60,9 +61,103 @@ def _lock_for(key: str) -> asyncio.Lock:
     return lock
 
 
+def _merge_catalogues(catalogues: list[dict]) -> dict:
+    """Combine provider catalogues while retaining the existing response schema."""
+    results = []
+    subtitles = []
+    global_subtitles = []
+    upstream_event_count = 0
+    upstream_names = []
+
+    for catalogue in catalogues:
+        results.extend(catalogue.get("results") or [])
+        subtitles.extend(catalogue.get("subtitles") or [])
+        global_subtitles.extend(catalogue.get("global_subtitles") or [])
+        upstream_event_count += int(catalogue.get("upstream_event_count") or 0)
+        upstream = catalogue.get("upstream")
+        if upstream and upstream not in upstream_names:
+            upstream_names.append(upstream)
+
+    def dedupe_tracks(tracks):
+        output, seen = [], set()
+        for track in tracks:
+            if not isinstance(track, dict):
+                continue
+            key = (track.get("url"), track.get("language_code"), track.get("id"))
+            if key in seen:
+                continue
+            seen.add(key)
+            output.append(track)
+        return output
+
+    subtitles = dedupe_tracks(subtitles)
+    global_subtitles = dedupe_tracks(global_subtitles)
+    variants = [
+        variant
+        for resolver in results
+        for variant in (resolver.get("variants") or [])
+    ]
+    english_variants = [
+        variant for variant in variants
+        if variant.get("language_code") == "en"
+        or "en" in (variant.get("multi_languages") or [])
+    ]
+    english_subtitles = [
+        track for track in subtitles if track.get("language_code") == "en"
+    ]
+    successful = sum(1 for resolver in results if resolver.get("success"))
+
+    return {
+        "status": "empty" if not results else (
+            "ok" if successful == len(results) else "partial"
+        ),
+        "request": catalogues[0].get("request", {}) if catalogues else {},
+        "total_resolvers": len(results),
+        "successful_resolvers": successful,
+        "failed_resolvers": len(results) - successful,
+        "total_variants": len(variants),
+        "english_variants": len(english_variants),
+        "variants_with_subtitles": sum(
+            1 for variant in english_variants if variant.get("has_subtitles")
+        ),
+        "results": results,
+        "subtitles": subtitles,
+        "global_subtitles": global_subtitles,
+        "subtitle_count": len(subtitles),
+        "english_subtitles": english_subtitles,
+        "message": "No resolver results were received." if not results else None,
+        "upstream_done": next(
+            (c.get("upstream_done") for c in catalogues if c.get("upstream_done")),
+            None,
+        ),
+        "upstream": "+".join(upstream_names),
+        "upstream_event_count": upstream_event_count,
+    }
+
+
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
-    result = await fetch_zxc_sources(request)
+    outcomes = await asyncio.gather(
+        fetch_zxc_sources(request),
+        fetch_vidlink_sources(request),
+        return_exceptions=True,
+    )
+    catalogues = []
+    errors = []
+    for name, outcome in zip(("zxc", "vidlink"), outcomes):
+        if isinstance(outcome, Exception):
+            errors.append(f"{name}: {outcome}")
+            logger.warning(
+                "source_provider_failed provider=%s media=%s tmdb=%s error=%s",
+                name, request.media_type, request.tmdb_id, outcome,
+            )
+        else:
+            catalogues.append(outcome)
+
+    if not catalogues:
+        raise RuntimeError("; ".join(errors) or "All source providers failed.")
+
+    result = _merge_catalogues(catalogues)
     elapsed_ms = round((time.perf_counter() - started) * 1000)
     # Avoid caching empty/error catalogues: a short-lived provider outage
     # should not poison the cache for otherwise valid content.
@@ -70,7 +165,7 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
         await cache.set_value(key, result)
     logger.info(
         "source_resolution_complete media=%s tmdb=%s season=%s episode=%s "
-        "duration_ms=%s resolvers=%s successful=%s variants=%s",
+        "duration_ms=%s resolvers=%s successful=%s variants=%s providers=%s failures=%s",
         request.media_type,
         request.tmdb_id,
         request.season,
@@ -79,6 +174,8 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
         result.get("total_resolvers", 0),
         result.get("successful_resolvers", 0),
         result.get("total_variants", 0),
+        result.get("upstream"),
+        len(errors),
     )
     return result
 
@@ -210,7 +307,7 @@ async def movie_sources(tmdb_id: str):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
-        logger.exception("ZXC movie source request failed")
+        logger.exception("Source movie request failed")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
@@ -225,7 +322,7 @@ async def tv_sources(tmdb_id: str, season: int, episode: int):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
-        logger.exception("ZXC TV source request failed")
+        logger.exception("Source TV request failed")
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
