@@ -95,3 +95,28 @@ The existing endpoint still returns a complete JSON catalogue. To preserve that 
 ### Performance logs
 
 The service logs cache hits, stale hits, coalesced requests, and full resolution duration with resolver and variant counts.
+
+## Vivarium source integration
+
+Vivarium is queried through its public movie/episode watch page. Because its default
+player source uses a page-local encrypted/blob relay, the adapter deliberately selects
+the page's alternate source entries and captures only ordinary HLS master playlists
+or direct MP4 URLs exposed by those entries. It does not attempt to decode the encrypted
+relay.
+
+The adapter uses a short-lived headless Chromium session (Playwright), so Render installs
+the Chromium headless shell during the build. It checks the available source families
+in this order: Hyperion, Hermes, Hemera, Tyche, Theia, Eos, and Nyx. It collects each
+supported source that responds, rather than assuming every source is present for every
+title. HLS master metadata is inspected for advertised resolutions and audio languages;
+the original adaptive master URL remains the playback URL, so the player can select
+renditions from the actual manifest instead of receiving invented fixed-quality links.
+
+Vivarium source metadata is additive within the existing resolver/variant objects. The
+public API response shape and existing movie/TV routes remain unchanged. If Chromium
+cannot start or the page does not expose a supported source, the other providers still
+run and the failure is recorded in the normal provider logs.
+
+Vivarium's subtitle lookup is not enabled yet: the public extension implementation
+uses an IMDb ID for OpenSubtitles, while the current aggregator request schema only
+guarantees a TMDB ID. No IMDb ID is guessed.
