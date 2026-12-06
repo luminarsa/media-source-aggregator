@@ -1,6 +1,6 @@
 # Media Source Aggregator
 
-FastAPI service that accepts TMDB movie or TV episode identifiers, calls the configured ZXC race endpoint, consumes its NDJSON resolver events, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
+FastAPI service that accepts TMDB movie or TV episode identifiers, calls the configured ZXC race endpoint and VidLink, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
 
 ## Render deployment
 
@@ -14,6 +14,10 @@ Environment variables:
 - `ZXC_BASE_URL`: ZXC origin for relative proxy paths (defaults to `https://zxcstream-mirror.ai.studio`)
 - `ZXC_COOKIE`: optional server-side cookie; configure only as a Render secret and never commit it.
 - `ZXC_API_TOKEN`: optional bearer token if the upstream is configured to use one.
+- `VIDLINK_TIMEOUT_SECONDS`: VidLink request timeout (defaults to 25 seconds).
+- `VIDLINK_IMPERSONATE`: curl-cffi browser profile (defaults to `chrome`).
+
+VidLink is queried server-side using the TMDB ID and the provider's time-limited token format. Its adaptive DASH master is returned as one `dash` variant with the original playlist URL, request headers, proxy requirement, expiry/TTL and playback metadata retained under the variant's `metadata`. Captions are normalized into the existing subtitle fields. The aggregator does not proxy media segments; the player must honor the variant's `metadata.request_headers` when opening a VidLink DASH playlist.
 
 ## Live endpoints
 
@@ -58,7 +62,7 @@ Run tests with `pytest`.
 
 ## Source catalogue caching (player-compatible)
 
-The movie and TV source endpoints now use a cache-first resolution layer. **The public JSON response shape is unchanged**: cache hits, stale-cache hits, and fresh resolver results all return the same normalized catalogue structure as before. No new fields are added to the source response, and the existing endpoint paths remain the same.
+The movie and TV source endpoints use a cache-first resolution layer. **The public JSON response shape remains unchanged**: ZXC and VidLink results are represented as separate entries in the existing `results` array, and cache hits, stale-cache hits, and fresh resolver results return the same normalized catalogue structure. No provider-specific top-level response contract is introduced.
 
 Cache identity is based on TMDB coordinates:
 
@@ -86,8 +90,8 @@ The short default TTL is intentional: resolver playback URLs can be signed or ex
 
 ### Important cold-cache limitation
 
-The existing endpoint still returns a complete JSON catalogue. To preserve that contract and keep the player untouched, a cold-cache request still waits for the upstream ZXC race to finish. This release improves repeat requests, stale requests, and concurrent duplicate requests; it does not send partial JSON or change the player's response expectations. True time-to-first-source delivery would require a separate streaming/job API and a player integration, so it is deliberately not enabled in this compatibility-focused change.
+The existing endpoint still returns a complete JSON catalogue. To preserve that contract and keep the player untouched, a cold-cache request still waits for both provider requests to finish or time out. This release does not send partial JSON or change the player's response expectations.
 
 ### Performance logs
 
-The service logs cache hits, stale hits, coalesced requests, and full resolution duration with resolver and variant counts. These timings can be compared against player startup measurements to establish the actual cache benefit.
+The service logs cache hits, stale hits, coalesced requests, and full resolution duration with resolver and variant counts.
