@@ -210,15 +210,15 @@ def _schedule_refresh(request: SourceRequest, key: str) -> None:
     task.add_done_callback(_background_refreshes.discard)
 
 
-async def _get_sources(request: SourceRequest) -> dict:
+async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> dict:
     key = _cache_key(request)
 
-    cached = await cache.get_fresh(key)
+    cached = None if force_refresh else await cache.get_fresh(key)
     if cached is not None:
         logger.info("source_cache_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
         return cached
 
-    stale = await cache.get_stale(key)
+    stale = None if force_refresh else await cache.get_stale(key)
     if stale is not None:
         logger.info(
             "source_cache_stale_hit media=%s tmdb=%s; returning stale catalogue and refreshing",
@@ -231,7 +231,7 @@ async def _get_sources(request: SourceRequest) -> dict:
     # A local lock coalesces concurrent requests in this worker. Recheck the
     # cache after acquiring it because the previous waiter may have populated it.
     async with _lock_for(key):
-        cached = await cache.get_fresh(key)
+        cached = None if force_refresh else await cache.get_fresh(key)
         if cached is not None:
             logger.info("source_cache_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
             return cached
@@ -243,7 +243,7 @@ async def _get_sources(request: SourceRequest) -> dict:
             wait_started = time.perf_counter()
             while time.perf_counter() - wait_started < 100:
                 await asyncio.sleep(0.25)
-                cached = await cache.get_fresh(key)
+                cached = None if force_refresh else await cache.get_fresh(key)
                 if cached is not None:
                     logger.info("source_cache_distributed_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
                     return cached
@@ -301,11 +301,11 @@ def ingest_ndjson(
 
 
 @app.get("/api/sources/movie/{tmdb_id}")
-async def movie_sources(tmdb_id: str):
+async def movie_sources(tmdb_id: str, refresh: bool = Query(default=False)):
     try:
         request = SourceRequest(tmdbId=tmdb_id, mediaType="movie")
         request.validate_media_coordinates()
-        return await _get_sources(request)
+        return await _get_sources(request, force_refresh=refresh)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -314,13 +314,13 @@ async def movie_sources(tmdb_id: str):
 
 
 @app.get("/api/sources/tv/{tmdb_id}/{season}/{episode}")
-async def tv_sources(tmdb_id: str, season: int, episode: int):
+async def tv_sources(tmdb_id: str, season: int, episode: int, refresh: bool = Query(default=False)):
     try:
         request = SourceRequest(
             tmdbId=tmdb_id, mediaType="tv", season=season, episode=episode
         )
         request.validate_media_coordinates()
-        return await _get_sources(request)
+        return await _get_sources(request, force_refresh=refresh)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:
