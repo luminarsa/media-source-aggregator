@@ -9,12 +9,12 @@ from app.vivarium_client import (
 
 def test_vivarium_movie_page_url():
     request = SourceRequest(tmdbId="1400940", mediaType="movie")
-    assert build_vivarium_page_url(request) == "https://vivarium.st/m/1400940?w=1"
+    assert build_vivarium_page_url(request) == "https://vivarium.st/m/1400940"
 
 
 def test_vivarium_tv_page_url():
     request = SourceRequest(tmdbId="46952", mediaType="tv", season=1, episode=1)
-    assert build_vivarium_page_url(request) == "https://vivarium.st/s/j-46952?w=1&s=1&e=1"
+    assert build_vivarium_page_url(request) == "https://vivarium.st/s/46952?w=1&s=1&e=1"
 
 
 def test_vivarium_media_request_detection():
