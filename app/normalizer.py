@@ -187,6 +187,7 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
         _variant(x, subtitles)
         for x in _as_list(raw.get("sources")) if isinstance(x, dict)
     )
+    variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
     dubs = [
         _normalize_track(x, origin="resolver_dub")
         for x in _as_list(raw.get("dubs")) if isinstance(x, dict)
@@ -227,7 +228,10 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
             "languages": languages,
             "has_english": "en" in languages,
             "has_subtitles": bool(subtitles) or any(v["has_subtitles"] for v in variants),
-            "qualities": sorted(\n                dict.fromkeys(v["quality"] for v in variants if v["quality"]),\n                key=_quality_rank, reverse=True,\n            ),
+            "qualities": sorted(
+                dict.fromkeys(v["quality"] for v in variants if v["quality"]),
+                key=_quality_rank, reverse=True,
+            ),
             "formats": list(dict.fromkeys(v["type"] for v in variants if v["type"])),
         },
         "metadata": {k: v for k, v in raw.items() if k not in known},
@@ -276,7 +280,9 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
 
     global_subtitles = _dedupe_tracks(global_subtitles)
     successful = sum(1 for item in results if item["success"])
-    for item in results:\n        item["variants"].sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)\n    results.sort(\n        key=lambda item: max((_quality_rank(v.get("quality")) for v in item["variants"]), default=0),\n        reverse=True,\n    )\n    variants = [v for item in results for v in item["variants"]]
+    for item in results:
+        item["variants"].sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
+    results.sort(\n        key=lambda item: max((_quality_rank(v.get("quality")) for v in item["variants"]), default=0),\n        reverse=True,\n    )\n    variants = [v for item in results for v in item["variants"]]
     english = [
         v for v in variants
         if v["language_code"] == "en" or "en" in v.get("multi_languages", [])
