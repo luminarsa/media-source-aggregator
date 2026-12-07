@@ -102,7 +102,16 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
                         )
         events = parse_ndjson("\n".join(lines))
     except httpx.HTTPError as exc:
-        raise RuntimeError(f"Could not reach ZXC race endpoint: {exc}") from exc
+        elapsed_ms = round((time.perf_counter() - request_started) * 1000)
+        detail = repr(exc) or "<no exception message>"
+        logger.warning(
+            "zxc_race_request_failed exception=%s detail=%s elapsed_ms=%s endpoint=%s",
+            type(exc).__name__, detail, elapsed_ms, endpoint,
+        )
+        raise RuntimeError(
+            f"Could not reach ZXC race endpoint ({type(exc).__name__}) "
+            f"after {elapsed_ms}ms: {detail}; endpoint={endpoint}"
+        ) from exc
     except ValueError as exc:
         raise RuntimeError(f"ZXC returned invalid NDJSON: {exc}") from exc
 
