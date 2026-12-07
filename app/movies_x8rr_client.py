@@ -75,7 +75,7 @@ async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     base_url = os.getenv("MOVIES_X8RR_BASE_URL", "").strip().rstrip("/")
     if not base_url:
         output = normalize_events(request, [])
-        output["upstream"] = "movies-x8rr"
+        output["upstream"] = None
         output["upstream_event_count"] = 0
         output["upstream_disabled"] = True
         return output
