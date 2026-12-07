@@ -176,3 +176,36 @@ def test_global_subtitle_event_is_retained_independently_of_resolver_tracks():
     assert variant["has_subtitles"] is True
     assert variant["available_subtitles"][0]["url"] == "https://subs.test/episode-en.srt"
     assert output["english_subtitles"][0]["url"] == "https://subs.test/episode-en.srt"
+
+
+def test_quality_is_inferred_from_resolver_metadata_label_when_quality_is_generic():
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    events = [{
+        "type": "result",
+        "result": {
+            "id": "zxc-vidlink",
+            "resolveEngine": "stream",
+            "success": True,
+            "links": [{
+                "url": "https://cdn.example/master.m3u8",
+                "quality": "watchout",
+                "type": "hls",
+                "metadata": {"label": "VidLink | 2160p HEVC"},
+            }],
+        },
+    }]
+    output = normalize_events(request, events)
+    variant = output["results"][0]["variants"][0]
+    assert variant["quality"] == "2160p"
+    assert output["variants"][0]["quality"] == "2160p"
+
+
+def test_quality_inference_uses_filename_but_not_signed_expiry_query():
+    from app.normalizer import infer_quality
+
+    assert infer_quality(
+        "https://cdn.example/Sonic3_Eng_720/index_287.m3u8?Expires=1796672868"
+    ) == "720p"
+    assert infer_quality(
+        "https://cdn.example/master.m3u8?Expires=1796672868"
+    ) is None
