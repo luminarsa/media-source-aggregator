@@ -124,7 +124,7 @@ def _quality_rank(value: Any) -> int:
         if token in text:
             return rank
     import re
-    match = re.search(r"(?<!\\d)(\\d{3,4})(?:p)?", text)
+    match = re.search(r"(?<!\d)(\d{3,4})(?:p)?", text)
     return int(match.group(1)) if match else 0
 
 
