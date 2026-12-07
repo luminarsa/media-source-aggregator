@@ -33,3 +33,66 @@ def test_external_x8rr_streams_are_grouped_and_headers_preserved():
 
 def test_empty_x8rr_result_still_has_done_event():
     assert streams_to_events([]) == [{"type": "done", "total": 0}]
+
+
+def test_x8rr_tv_language_quality_and_signed_urls_are_normalized():
+    streams = [
+        {
+            "url": "https://img1.fcxmb.com/hls/episode/720/index_266.m3u8?Expires=1796672542&Signature=signed",
+            "type": "hls",
+            "provider": "vidzee",
+            "providerName": "VidZee English",
+            "headers": {"Referer": "https://player.vidzee.wtf/", "Origin": "https://player.vidzee.wtf"},
+        },
+        {
+            "url": "https://img1.hscow.com/hls_mps/episode/480/index_287.m3u8?Expires=1796673530&Signature=signed",
+            "type": "hls",
+            "provider": "vidrock",
+            "providerName": "VidRock Vega (Hindi)",
+            "headers": {"Referer": "https://vidrock.net/", "Origin": "https://vidrock.net"},
+        },
+        {
+            "url": "https://bcdn.example/cms_4k/episode.mp4?sign=abc&t=1796644514",
+            "type": "file",
+            "quality": "2160p",
+            "provider": "vidlink",
+            "providerName": "VidLink (HEVC)",
+            "headers": {"User-Agent": "okhttp/4.12.0", "Referer": None},
+        },
+    ]
+    events = streams_to_events(streams)
+    assert len(events) == 4  # three provider groups plus done
+    english = events[0]["result"]["links"][0]
+    assert english["quality"] == "720p"
+    assert english["lang"] == "English"
+    assert english["url"].endswith("&Signature=signed")
+    assert english["request_headers"]["Origin"] == "https://player.vidzee.wtf/"
+    hindi = events[1]["result"]["links"][0]
+    assert hindi["quality"] == "480p"
+    assert hindi["lang"] == "Hindi"
+    assert hindi["langName"] == "Hindi"
+    hevc = events[2]["result"]["links"][0]
+    assert hevc["quality"] == "2160p"
+    assert hevc["type"] == "file"
+    assert hevc["request_headers"]["User-Agent"] == "okhttp/4.12.0"
+
+
+def test_x8rr_tv_streams_normalize_to_descending_quality():
+    from app.normalizer import normalize_events
+    from app.schemas import SourceRequest
+
+    streams = [
+        {"url": "https://cdn.example/720/index.m3u8", "type": "hls",
+         "provider": "vidzee", "providerName": "VidZee English"},
+        {"url": "https://cdn.example/480/index.m3u8", "type": "hls",
+         "provider": "vidrock", "providerName": "VidRock Vega (Hindi)"},
+        {"url": "https://cdn.example/2160/movie.mp4", "type": "file",
+         "quality": "2160p", "provider": "vidlink", "providerName": "VidLink"},
+    ]
+    request = SourceRequest(tmdbId="66732", mediaType="tv", season=1, episode=1)
+    output = normalize_events(request, streams_to_events(streams))
+    qualities = [v["quality"] for resolver in output["results"] for v in resolver["variants"]]
+    assert qualities == ["2160p", "720p", "480p"]
+    assert output["request"]["mediaType"] == "tv"
+    assert output["request"]["season"] == 1
+    assert output["request"]["episode"] == 1
