@@ -73,7 +73,7 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     else:
         path = f"/api/stream/movie/{quote(request.tmdb_id, safe='')}"
     endpoint = base_url + path
-    timeout = httpx.Timeout(connect=12, read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "40")), write=12, pool=12)
+    timeout = httpx.Timeout(connect=60, read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "40")), write=12, pool=12)
 
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
