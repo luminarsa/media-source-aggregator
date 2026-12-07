@@ -114,6 +114,47 @@ def _language_values(value: Any) -> list[str]:
     return values
 
 
+def infer_quality(*values: Any) -> str | None:
+    """Normalize explicit quality or infer it from URL paths and labels."""
+    import re
+
+    tiers = (4320, 2160, 1440, 1080, 720, 576, 540, 480, 360, 240)
+    for value in values:
+        if value is None:
+            continue
+        text = str(value).strip().lower().replace(" ", "")
+        if not text or text in {"auto", "unknown", "default", "watchout"}:
+            continue
+        if text in {"8k", "4320"}:
+            return "4320p"
+        if text in {"4k", "uhd", "2160"}:
+            return "2160p"
+        if text in {"2k", "qhd", "1440"}:
+            return "1440p"
+        if text in {"fullhd", "fhd"}:
+            return "1080p"
+        if text.isdigit() and int(text) in tiers:
+            return f"{int(text)}p"
+
+        candidate = text
+        if text.startswith(("http://", "https://")):
+            try:
+                candidate = urlsplit(text).path.lower()
+            except ValueError:
+                candidate = text
+        for alias, resolution in (("8k", 4320), ("4k", 2160), ("uhd", 2160),
+                                  ("2k", 1440), ("qhd", 1440), ("fullhd", 1080)):
+            if re.search(rf"(?<![a-z0-9]){alias}(?![a-z0-9])", candidate):
+                return f"{resolution}p"
+        match = re.search(
+            r"(?<![0-9])(" + "|".join(map(str, tiers)) + r")(?:p)?(?![0-9])",
+            candidate,
+        )
+        if match:
+            return f"{match.group(1)}p"
+    return None
+
+
 def _quality_rank(value: Any) -> int:
     """Return a numeric resolution rank without assuming which tiers exist."""
     text = str(value or "").strip().lower().replace(" ", "")
@@ -150,7 +191,17 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     return {
         "url": url,
         "url_details": describe_url(url),
-        "quality": _first(item.get("quality"), item.get("resolution"), item.get("height"), item.get("video_quality")),
+        "quality": _first(
+            infer_quality(
+                item.get("quality"), item.get("resolution"), item.get("height"),
+                item.get("video_quality"), item.get("label"), item.get("name"),
+                (item.get("metadata") or {}).get("label")
+                    if isinstance(item.get("metadata"), dict) else None,
+                url,
+            ),
+            item.get("quality"), item.get("resolution"), item.get("height"),
+            item.get("video_quality"),
+        ),
         "type": item.get("type"),
         "language": language,
         "language_name": _first(item.get("langName"), item.get("languageName")),
