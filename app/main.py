@@ -202,9 +202,17 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
             })
 
     if not catalogues:
-        raise RuntimeError("; ".join(errors) or "All source providers failed.")
+        # An upstream outage must not turn the public catalogue endpoint into
+        # a 502. Return the normal empty response shape plus provider_status so
+        # clients can distinguish "no sources" from an API/server failure.
+        catalogues.append(normalize_events(request, []))
 
     result = _merge_catalogues(catalogues)
+    if not result.get("results") and errors:
+        result["message"] = (
+            "No source providers returned playable streams. "
+            + " | ".join(errors)
+        )[:1200]
     # Make a failed or empty upstream visible instead of silently returning a
     # seemingly complete catalogue from whichever provider happened to work.
     result["provider_status"] = provider_status
