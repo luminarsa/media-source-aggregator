@@ -150,7 +150,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     return {
         "url": url,
         "url_details": describe_url(url),
-        "quality": _first(item.get("quality"), item.get("resolution")),
+        "quality": _first(item.get("quality"), item.get("resolution"), item.get("height"), item.get("video_quality")),
         "type": item.get("type"),
         "language": language,
         "language_name": _first(item.get("langName"), item.get("languageName")),
@@ -165,7 +165,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
         "has_subtitles": bool(effective_subtitles),
         "metadata": {k: v for k, v in item.items() if k not in {
             "url", "link", "file", "src", "quality", "resolution", "type", "lang",
-            "language", "langName", "languageName", "audio", "audioTracks",
+            "language", "langName", "languageName", "height", "video_quality", "audio", "audioTracks",
             "audio_tracks", "subtitles", "resolver_subtitles",
         }},
     }
