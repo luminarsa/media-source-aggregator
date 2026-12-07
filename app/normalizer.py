@@ -282,7 +282,11 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
     successful = sum(1 for item in results if item["success"])
     for item in results:
         item["variants"].sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
-    results.sort(\n        key=lambda item: max((_quality_rank(v.get("quality")) for v in item["variants"]), default=0),\n        reverse=True,\n    )\n    variants = [v for item in results for v in item["variants"]]
+    results.sort(
+        key=lambda item: max((_quality_rank(v.get("quality")) for v in item["variants"]), default=0),
+        reverse=True,
+    )
+    variants = [v for item in results for v in item["variants"]]
     english = [
         v for v in variants
         if v["language_code"] == "en" or "en" in v.get("multi_languages", [])
