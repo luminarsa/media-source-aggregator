@@ -22,7 +22,7 @@ def _language_code(value: Any) -> str | None:
         "spanish": "es", "french": "fr", "german": "de", "deutsch": "de",
         "portuguese": "pt", "português": "pt", "japanese": "ja",
         "korean": "ko", "italian": "it", "russian": "ru", "arabic": "ar",
-        "hindi": "hi", "chinese": "zh", "中文": "zh",
+        "hindi": "hi", "telugu": "te", "tamil": "ta", "kannada": "kn", "malayalam": "ml", "bengali": "bn", "chinese": "zh", "中文": "zh",
         "filipino": "fil", "indonesian": "id", "swedish": "sv",
         "dutch": "nl", "turkish": "tr", "thai": "th", "vietnamese": "vi",
     }
