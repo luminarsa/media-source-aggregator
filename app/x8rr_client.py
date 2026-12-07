@@ -54,7 +54,7 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
             language = stream.get("language") or stream.get("lang")
             language_name = stream.get("languageName") or stream.get("langName")
             if not language:
-                suffix = re.search(r"(?:\(([^()]*)\)|\b(English|Hindi|Telugu|Tamil|Kannada|Malayalam|Bengali|Arabic|Spanish|French)\s*$)", provider_name, re.IGNORECASE)
+                suffix = re.search(r"(?:\(([^()]*)\)|\b(English|Hindi|Telugu|Tamil|Kannada|Malayalam|Bengali|Arabic|Spanish|French)\s*$)", provider_variant_name, re.IGNORECASE)
                 if suffix:
                     language_name = (suffix.group(1) or suffix.group(2)).strip()
                     language = language_name
