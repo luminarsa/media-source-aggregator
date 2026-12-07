@@ -1,24 +1,20 @@
 # Media Source Aggregator
 
-FastAPI service that accepts TMDB movie or TV episode identifiers, calls the configured ZXC race endpoint and VidLink, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
+FastAPI service that accepts TMDB movie or TV episode identifiers, calls the external ZXC and movies-x8rr services in parallel, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
 
 ## Render deployment
 
-**This repository is a Python Render Web Service. It is not a Bun service.** FastAPI/Uvicorn is the main application runtime; Bun is installed as a secondary runtime solely to execute the vendored JavaScript `movies-x8rr` worker as a local subprocess.
-
-Use the committed `render.yaml` commands (or the equivalent commands below) so the Python and Bun runtimes are installed in the same service filesystem:
+This repository is a standard Python/FastAPI Render Web Service. The x8rr scraper is deployed separately and called over HTTP; no Bun, Node worker, vendored scraper, or browser runtime is installed in this service.
 
 - Runtime: **Python**
-- Build command: `bash scripts/render_build.sh`
-- Start command: `bash scripts/render_start.sh`
+- Build command: `pip install --upgrade pip && pip install -r requirements.txt`
+- Start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 - Health check: `/health`
-
-The build script installs Python requirements and Playwright, installs Bun under `.render/bun` inside the service checkout, then installs the vendored scraper's locked JavaScript dependencies. The start script verifies that exact Bun executable and launches Uvicorn. The Python adapter uses the same project-local Bun path, so it does not depend on Render's `HOME` or an incidental system PATH.
-
-If configuring the Render service manually, set **Runtime = Python** and use those exact build/start commands. Do not create a separate Bun service, and do not use `bun run` as the Render service start command.
 
 Environment variables:
 
+- `MOVIES_X8RR_BASE_URL`: base URL of the standalone x8rr service (defaults to `https://movies-x8rr.onrender.com`)
+- `MOVIES_X8RR_TIMEOUT_SECONDS`: x8rr HTTP read timeout (defaults to 40 seconds)
 - `ZXC_RACE_URL`: race endpoint (defaults to `https://zxcstream-mirror.ai.studio/api/goat/race`)
 - `ZXC_BASE_URL`: ZXC origin for relative proxy paths (defaults to `https://zxcstream-mirror.ai.studio`)
 - `ZXC_COOKIE`: optional server-side cookie; configure only as a Render secret and never commit it.
@@ -71,7 +67,7 @@ Run tests with `pytest`.
 
 ## Source catalogue caching (player-compatible)
 
-The movie and TV source endpoints use a cache-first resolution layer. **The public JSON response shape remains unchanged**: ZXC and VidLink results are represented as separate entries in the existing `results` array, and cache hits, stale-cache hits, and fresh resolver results return the same normalized catalogue structure. No provider-specific top-level response contract is introduced.
+The movie and TV source endpoints use a cache-first resolution layer. **The public JSON response shape remains unchanged**: ZXC and movies-x8rr results are represented as separate entries in the existing `results` array, and cache hits, stale-cache hits, and fresh resolver results return the same normalized catalogue structure. No provider-specific top-level response contract is introduced.
 
 Cache identity is based on TMDB coordinates:
 
@@ -131,11 +127,8 @@ uses an IMDb ID for OpenSubtitles, while the current aggregator request schema o
 guarantees a TMDB ID. No IMDb ID is guessed.
 
 
-## Vendored movies-x8rr extraction engine
+## External movies-x8rr integration
 
-The aggregator vendors the original provider and P-Stream extraction modules from [luminarsa/movies-x8rr](https://github.com/luminarsa/movies-x8rr) under `vendor/movies-x8rr`. They execute locally inside the aggregator deployment through a Bun worker; no second Render service or external scraper URL is used. Movie and TV episode requests use the same provider extraction, embed resolution, stream liveness checks, request headers, token handling, and provider-specific logic as the source project. Results are normalized into the existing aggregator response contract, so the Lumina player does not need a schema change.
+The aggregator calls the standalone [movies-x8rr service](https://github.com/luminarsa/movies-x8rr) over HTTP. Movie requests use `/api/stream/movie/{tmdbId}` and TV episode requests use `/api/stream/tv/{tmdbId}/{season}/{episode}`. The service returns a `streams` array; the aggregator groups those streams by provider and normalizes them into the existing `results` / `variants` response structure. Stream URLs, provider attribution, request headers, language, quality, subtitles, and audio-track metadata are retained where supplied. x8rr and ZXC run concurrently, and failure of either upstream does not prevent results from the other being returned.
 
-Set `TMDB_API_KEY` in Render for P-Stream metadata lookups. The custom x8rr providers still run if P-Stream metadata lookup is unavailable. Render installs Bun and the vendored JavaScript dependencies during the build.
-
-**Security:** some upstream extractors execute third-party JavaScript with Node's `vm`, which is not a security boundary. The worker runs as a child process with a restricted environment, but shares the aggregator container. Review upstream modules and dependencies before production use.
-
+Set `MOVIES_X8RR_BASE_URL` in Render if the x8rr service is hosted at a different URL. The public aggregator endpoints and JSON response shape remain unchanged.

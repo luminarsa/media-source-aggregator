@@ -3,6 +3,6 @@ services:
     name: media-source-aggregator
     runtime: python
     plan: free
-    buildCommand: bash scripts/render_build.sh
-    startCommand: bash scripts/render_start.sh
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health

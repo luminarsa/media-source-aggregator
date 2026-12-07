@@ -12,7 +12,7 @@ from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
-from app.movies_x8rr_client import fetch_movies_x8rr_sources
+from app.x8rr_client import fetch_x8rr_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -135,12 +135,10 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
-    # The x8rr implementation is vendored into this service. Do not call
-    # standalone VidLink/Vivarium resolvers: their provider coverage belongs
-    # inside the x8rr engine and running them separately duplicated work.
+    # ZXC and x8rr are independent external source services.
     outcomes = await asyncio.gather(
         fetch_zxc_sources(request),
-        fetch_movies_x8rr_sources(request),
+        fetch_x8rr_sources(request),
         return_exceptions=True,
     )
     catalogues = []
