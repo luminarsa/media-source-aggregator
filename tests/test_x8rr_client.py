@@ -129,3 +129,32 @@ def test_x8rr_cms_4k_path_is_exposed_as_2160p_in_tv_catalogue():
     assert vidlink["variants"][0]["type"] == "file"
     assert vidlink["variants"][0]["metadata"]["request_headers"]["User-Agent"] == "okhttp/4.12.0"
     assert output["variants"][0]["quality"] == "2160p"
+
+
+
+def test_x8rr_infers_2160p_from_cms_4k_path_without_quality():
+    streams = [
+        {
+            "url": "https://bcdn.example/cms_4k/episode.mp4?sign=abc",
+            "provider": "vidlink",
+            "providerName": "VidLink (HEVC)",
+        }
+    ]
+    events = streams_to_events(streams)
+    link = events[0]["result"]["links"][0]
+    assert link["quality"] == "2160p"
+    assert link["type"] == "file"
+    assert link["url"] == streams[0]["url"]
+
+
+def test_x8rr_accepts_whitespace_around_stream_urls():
+    streams = [
+        {
+            "url": "  https://cdn.example/720/index.m3u8?token=abc  ",
+            "provider": "vidzee",
+            "providerName": "VidZee English",
+        }
+    ]
+    events = streams_to_events(streams)
+    assert events[0]["result"]["links"][0]["url"] == streams[0]["url"].strip()
+    assert events[0]["result"]["links"][0]["quality"] == "720p"
