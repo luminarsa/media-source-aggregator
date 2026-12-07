@@ -1,5 +1,6 @@
 """HTTP adapter for the separately deployed movies-x8rr scraper."""
 import logging
+import json
 import time
 import os
 import re
@@ -8,7 +9,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.normalizer import normalize_events
+from app.normalizer import infer_quality, normalize_events
 from app.schemas import SourceRequest
 
 logger = logging.getLogger("media-source-aggregator.x8rr")
@@ -16,7 +17,8 @@ logger = logging.getLogger("media-source-aggregator.x8rr")
 
 def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Convert x8rr's {streams:[...]} payload into the aggregator event format."""
-    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    # One resolver per upstream provider; providerName is a stream label.
+    grouped: dict[str, list[dict[str, Any]]] = {}
     for stream in streams:
         if not isinstance(stream, dict):
             continue
@@ -25,49 +27,27 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not url.startswith(("http://", "https://")):
             continue
         provider = str(stream.get("provider") or "movies-x8rr")
-        provider_name = str(stream.get("providerName") or provider)
-        grouped.setdefault((provider, provider_name), []).append(stream)
+        grouped.setdefault(provider, []).append(stream)
 
     events: list[dict[str, Any]] = []
-    for (provider, provider_name), items in grouped.items():
-        links = []
+    for provider, items in grouped.items():
+        provider_name = str(items[0].get("providerName") or provider)
+        links_by_identity: dict[tuple[str, str], dict[str, Any]] = {}
         for stream in items:
-            # X8RR may provide quality explicitly, encode it in a numeric URL
-            # segment (/720/, /hls_mps/.../480/), or use a named tier such
-            # as /cms_4k/. Keep explicit metadata authoritative, but normalize
-            # numeric heights and common 4K labels to the player's expected
-            # resolution labels.
-            quality = stream.get("quality") or stream.get("resolution") or stream.get("height")
-            quality_text = str(quality or "").strip().lower().replace(" ", "")
-            if quality_text.isdigit():
-                quality = f"{quality_text}p"
-            elif quality_text in {"4k", "uhd", "2160"}:
-                quality = "2160p"
-            elif quality_text in {"8k", "4320"}:
-                quality = "4320p"
-            elif quality_text in {"2k", "qhd", "1440"}:
-                quality = "1440p"
-            elif not quality_text or quality_text in {"auto", "unknown", "default"}:
-                # X8RR often omits quality for VidLink MP4s; infer the tier
-                # from URL path segments such as /720/ or /cms_4k/.
-                quality = None
-                url_quality = re.search(
-                    r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?(?:/|\?|$)",
-                    url, re.IGNORECASE,
-                )
-                named_quality = re.search(
-                    r"/(?:cms[_-]?)?(8k|4k|uhd|2k|qhd)(?:[_/-]|\.|\?|$)",
-                    url, re.IGNORECASE,
-                )
-                if url_quality:
-                    quality = f"{url_quality.group(1)}p"
-                elif named_quality:
-                    tier = named_quality.group(1).lower()
-                    quality = "4320p" if tier == "8k" else (
-                        "1440p" if tier in {"2k", "qhd"} else "2160p"
-                    )
-            else:
-                quality = str(quality).strip()
+            raw_url = stream.get("url")
+            url = raw_url.strip() if isinstance(raw_url, str) else ""
+            if not url.startswith(("http://", "https://")):
+                continue
+            provider_variant_name = str(stream.get("providerName") or provider_name)
+            # Explicit fields first, then filename/path and provider labels.
+            quality = infer_quality(
+                stream.get("quality"), stream.get("resolution"), stream.get("height"),
+                stream.get("videoQuality"), stream.get("video_quality"),
+                stream.get("label"), stream.get("name"), stream.get("title"),
+                (stream.get("metadata") or {}).get("label")
+                    if isinstance(stream.get("metadata"), dict) else None,
+                url, provider_variant_name,
+            )
 
             # Some X8RR variants encode the audio language in providerName:
             # "VidZee English", "VidRock Lyra (Hindi)", etc.
@@ -79,20 +59,46 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     language_name = (suffix.group(1) or suffix.group(2)).strip()
                     language = language_name
 
+            headers = stream.get("headers") if isinstance(stream.get("headers"), dict) else {}
             link = {
                 "url": url,
-                "type": stream.get("type") or ("file" if re.search(r"\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
+                "type": stream.get("type") or ("file" if re.search(r"\\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
                 "quality": quality,
                 "lang": language,
                 "langName": language_name,
+                "multiLangs": stream.get("multiLangs") or stream.get("multi_languages") or [],
                 "subtitles": stream.get("subtitles") or [],
                 "audioTracks": stream.get("audioTracks") or stream.get("audio_tracks") or [],
-                # Keep the exact per-stream headers for playback requests.
-                "request_headers": stream.get("headers") if isinstance(stream.get("headers"), dict) else {},
+                "request_headers": headers,
                 "source_provider": provider,
-                "source_provider_name": provider_name,
+                "source_provider_name": provider_variant_name,
+                "source_provider_names": [provider_variant_name],
             }
-            links.append({key: value for key, value in link.items() if value not in (None, "")})
+            identity = (url, json.dumps(headers, sort_keys=True, separators=(",", ":")))
+            existing = links_by_identity.get(identity)
+            if existing is None:
+                links_by_identity[identity] = {
+                    key: value for key, value in link.items() if value not in (None, "")
+                }
+            else:
+                names = existing.setdefault("source_provider_names", [])
+                if provider_variant_name not in names:
+                    names.append(provider_variant_name)
+                languages = existing.setdefault("multiLangs", [])
+                for candidate in (language, language_name, *link["multiLangs"]):
+                    if candidate and candidate not in languages:
+                        languages.append(candidate)
+                if not existing.get("lang") and language:
+                    existing["lang"] = language
+                if not existing.get("langName") and language_name:
+                    existing["langName"] = language_name
+                if not existing.get("quality") and quality:
+                    existing["quality"] = quality
+                if not existing.get("subtitles") and link["subtitles"]:
+                    existing["subtitles"] = link["subtitles"]
+                if not existing.get("audioTracks") and link["audioTracks"]:
+                    existing["audioTracks"] = link["audioTracks"]
+        links = list(links_by_identity.values())
         events.append({
             "type": "result",
             "result": {
@@ -108,6 +114,7 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "provider": provider,
                     "provider_name": provider_name,
                     "stream_count": len(links),
+                    "provider_names": list(dict.fromkeys(str(item.get("providerName") or provider) for item in items)),
                 },
             },
         })
