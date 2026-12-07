@@ -66,7 +66,7 @@ def _quality_rank(value: object) -> int:
     for token, rank in (("8k", 4320), ("4k", 2160), ("uhd", 2160), ("2k", 1440), ("qhd", 1440), ("fullhd", 1080)):
         if token in text:
             return rank
-    match = re.search(r"(?<!\\d)(\\d{3,4})(?:p)?", text)
+    match = re.search(r"(?<!\d)(\d{3,4})(?:p)?", text)
     return int(match.group(1)) if match else 0
 
 
