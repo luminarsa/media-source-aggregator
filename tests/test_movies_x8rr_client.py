@@ -41,3 +41,28 @@ def test_invalid_and_non_http_streams_are_ignored():
         {"url": "", "provider": "empty"},
     ])
     assert events == [{"type": "done", "total": 0}]
+
+
+def test_normalized_catalogue_preserves_headers_and_existing_shape():
+    from app.normalizer import normalize_events
+    from app.schemas import SourceRequest
+
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    events = streams_to_events([{
+        "url": "https://cdn.example/master.m3u8",
+        "type": "hls",
+        "quality": "1080p",
+        "provider": "vidrock",
+        "providerName": "VidRock",
+        "headers": {"Referer": "https://player.example/"},
+    }])
+    catalogue = normalize_events(request, events)
+
+    assert catalogue["status"] == "ok"
+    assert catalogue["total_resolvers"] == 1
+    assert catalogue["total_variants"] == 1
+    variant = catalogue["results"][0]["variants"][0]
+    assert variant["url"] == "https://cdn.example/master.m3u8"
+    assert variant["metadata"]["request_headers"]["Referer"] == "https://player.example/"
+    assert {"status", "request", "total_resolvers", "successful_resolvers",
+            "failed_resolvers", "results", "subtitles"} <= catalogue.keys()
