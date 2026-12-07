@@ -71,7 +71,6 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
             # Some X8RR variants encode the audio language in providerName:
             # "VidZee English", "VidRock Lyra (Hindi)", etc.
-            import re
             language = stream.get("language") or stream.get("lang")
             language_name = stream.get("languageName") or stream.get("langName")
             if not language:
