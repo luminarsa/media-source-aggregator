@@ -19,11 +19,6 @@ Environment variables:
 - `ZXC_BASE_URL`: ZXC origin for relative proxy paths (defaults to `https://zxcstream-mirror.ai.studio`)
 - `ZXC_COOKIE`: optional server-side cookie; configure only as a Render secret and never commit it.
 - `ZXC_API_TOKEN`: optional bearer token if the upstream is configured to use one.
-- `VIDLINK_TIMEOUT_SECONDS`: VidLink request timeout (defaults to 25 seconds).
-- `VIDLINK_IMPERSONATE`: curl-cffi browser profile (defaults to `chrome`).
-
-VidLink is queried server-side using the TMDB ID and the provider's time-limited token format. Its adaptive DASH master is returned as one `dash` variant with the original playlist URL, request headers, proxy requirement, expiry/TTL and playback metadata retained under the variant's `metadata`. Captions are normalized into the existing subtitle fields. The aggregator does not proxy media segments; the player must honor the variant's `metadata.request_headers` when opening a VidLink DASH playlist.
-
 ## Live endpoints
 
 - `GET /api/sources/movie/{tmdb_id}`
@@ -100,31 +95,6 @@ The existing endpoint still returns a complete JSON catalogue. To preserve that 
 ### Performance logs
 
 The service logs cache hits, stale hits, coalesced requests, and full resolution duration with resolver and variant counts.
-
-## Vivarium source integration
-
-Vivarium is queried through its public movie/episode watch page. Because its default
-player source uses a page-local encrypted/blob relay, the adapter deliberately selects
-the page's alternate source entries and captures only ordinary HLS master playlists
-or direct MP4 URLs exposed by those entries. It does not attempt to decode the encrypted
-relay.
-
-The adapter uses a short-lived headless Chromium session (Playwright), so Render installs
-the Chromium headless shell during the build. It checks the available source families
-in this order: Hyperion, Hermes, Hemera, Tyche, Theia, Eos, and Nyx. It collects each
-supported source that responds, rather than assuming every source is present for every
-title. HLS master metadata is inspected for advertised resolutions and audio languages;
-the original adaptive master URL remains the playback URL, so the player can select
-renditions from the actual manifest instead of receiving invented fixed-quality links.
-
-Vivarium source metadata is additive within the existing resolver/variant objects. The
-public API response shape and existing movie/TV routes remain unchanged. If Chromium
-cannot start or the page does not expose a supported source, the other providers still
-run and the failure is recorded in the normal provider logs.
-
-Vivarium's subtitle lookup is not enabled yet: the public extension implementation
-uses an IMDb ID for OpenSubtitles, while the current aggregator request schema only
-guarantees a TMDB ID. No IMDb ID is guessed.
 
 
 ## External movies-x8rr integration
