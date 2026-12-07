@@ -158,3 +158,35 @@ def test_x8rr_accepts_whitespace_around_stream_urls():
     events = streams_to_events(streams)
     assert events[0]["result"]["links"][0]["url"] == streams[0]["url"].strip()
     assert events[0]["result"]["links"][0]["quality"] == "720p"
+
+
+def test_x8rr_infers_quality_from_filename_tokens_and_merges_duplicate_provider_urls():
+    streams = [
+        {"provider": "vidzee", "providerName": "VidZee Peak",
+         "url": "https://img1.hscow.com/myhls_mps/2025/1/Sonic3_Eng_720/index_287.m3u8?Expires=1796672868"},
+        {"provider": "vidzee", "providerName": "VidZee Hindi",
+         "url": "https://img1.hscow.com/myhls_mps/2025/1/Sonic3_Eng_720/index_287.m3u8?Expires=1796672868"},
+        {"provider": "vidzee", "providerName": "VidZee English",
+         "url": "https://img1.hscow.com/myhls_mps/2025/1/Sonic3_Eng_720/index_287.m3u8?Expires=1796672868"},
+    ]
+    events = streams_to_events(streams)
+    assert len(events) == 2
+    result = events[0]["result"]
+    assert result["id"] == "movies-x8rr-vidzee"
+    assert len(result["links"]) == 1
+    assert result["links"][0]["quality"] == "720p"
+    assert set(result["links"][0]["multiLangs"]) >= {"English", "Hindi"}
+    assert len(result["metadata"]["provider_names"]) == 3
+
+
+def test_x8rr_keeps_same_url_when_request_headers_differ():
+    streams = [
+        {"provider": "vidzee", "providerName": "VidZee English",
+         "url": "https://cdn.example/720/master.m3u8",
+         "headers": {"Referer": "https://one.example"}},
+        {"provider": "vidzee", "providerName": "VidZee Hindi",
+         "url": "https://cdn.example/720/master.m3u8",
+         "headers": {"Referer": "https://two.example"}},
+    ]
+    events = streams_to_events(streams)
+    assert len(events[0]["result"]["links"]) == 2
