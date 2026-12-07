@@ -2,6 +2,7 @@
 import logging
 import time
 import os
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -30,13 +31,38 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (provider, provider_name), items in grouped.items():
         links = []
         for stream in items:
-            # X8RR often encodes quality in the HLS path (for example /720/
-            # or /hls_mps/.../480/) rather than in an explicit quality field.
-            import re
+            # X8RR may provide quality explicitly, encode it in a numeric URL
+            # segment (/720/, /hls_mps/.../480/), or use a named tier such
+            # as /cms_4k/. Keep explicit metadata authoritative, but normalize
+            # numeric heights and common 4K labels to the player's expected
+            # resolution labels.
             quality = stream.get("quality") or stream.get("resolution") or stream.get("height")
-            if quality is None:
-                match = re.search(r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?/", stream["url"], re.IGNORECASE)
-                quality = f"{match.group(1)}p" if match else None
+            if quality is not None:
+                quality_text = str(quality).strip().lower().replace(" ", "")
+                if quality_text.isdigit():
+                    quality = f"{quality_text}p"
+                elif quality_text in {"4k", "uhd", "2160"}:
+                    quality = "2160p"
+                elif quality_text in {"8k", "4320"}:
+                    quality = "4320p"
+                elif quality_text in {"2k", "qhd", "1440"}:
+                    quality = "1440p"
+            else:
+                url_quality = re.search(
+                    r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?/",
+                    stream["url"], re.IGNORECASE,
+                )
+                named_quality = re.search(
+                    r"/(?:cms[_-]?)?(8k|4k|uhd|2k|qhd)(?:[_/-]|\.|$)",
+                    stream["url"], re.IGNORECASE,
+                )
+                if url_quality:
+                    quality = f"{url_quality.group(1)}p"
+                elif named_quality:
+                    tier = named_quality.group(1).lower()
+                    quality = "4320p" if tier == "8k" else (
+                        "1440p" if tier in {"2k", "qhd"} else "2160p"
+                    )
 
             # Some X8RR variants encode the audio language in providerName:
             # "VidZee English", "VidRock Lyra (Hindi)", etc.

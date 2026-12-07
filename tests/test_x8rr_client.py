@@ -96,3 +96,36 @@ def test_x8rr_tv_streams_normalize_to_descending_quality():
     assert output["request"]["mediaType"] == "tv"
     assert output["request"]["season"] == 1
     assert output["request"]["episode"] == 1
+
+
+def test_x8rr_cms_4k_path_is_exposed_as_2160p_in_tv_catalogue():
+    from app.normalizer import normalize_events
+    from app.schemas import SourceRequest
+
+    streams = [
+        {
+            "provider": "vidlink",
+            "providerName": "VidLink (HEVC)",
+            "url": "https://bcdn.hakunaymatata.com/cms_4k/29912a05bfd8f6a93b837c365d580d95.mp4?sign=abc&t=1796644514",
+            "type": "file",
+            "headers": {"User-Agent": "okhttp/4.12.0", "Referer": None},
+        },
+        {
+            "provider": "vidlink",
+            "providerName": "VidLink (HEVC)",
+            "url": "https://bcdn.hakunaymatata.com/resource/h265/4b9b728fa2c9a7fa506b22cd4f9bac38.mp4?sign=abc",
+            "type": "file",
+            "quality": "1080p",
+        },
+    ]
+    request = SourceRequest(tmdbId="171802", mediaType="tv", season=1, episode=1)
+    output = normalize_events(request, streams_to_events(streams))
+
+    vidlink = next(
+        resolver for resolver in output["results"]
+        if resolver["upstream_id"] == "vidlink"
+    )
+    assert [variant["quality"] for variant in vidlink["variants"]] == ["2160p", "1080p"]
+    assert vidlink["variants"][0]["type"] == "file"
+    assert vidlink["variants"][0]["metadata"]["request_headers"]["User-Agent"] == "okhttp/4.12.0"
+    assert output["variants"][0]["quality"] == "2160p"
