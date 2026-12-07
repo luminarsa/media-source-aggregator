@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +73,8 @@ async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     """Run original x8rr providers and P-Stream for either a movie or TV episode."""
     if not WORKER_FILE.is_file():
         raise RuntimeError("Vendored movies-x8rr worker is missing from this deployment.")
-    bun_bin = os.getenv("BUN_BIN", str(Path.home() / ".bun" / "bin" / "bun"))
-    timeout = float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "24"))
+    bun_bin = os.getenv("BUN_BIN") or shutil.which("bun") or str(Path.home() / ".bun" / "bin" / "bun")
+    timeout = float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "30"))
     payload = {
         "tmdbId": request.tmdb_id,
         "mediaType": request.media_type,
@@ -106,13 +107,17 @@ async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     except OSError as exc:
         raise RuntimeError(f"Unable to start Bun scraper worker ({bun_bin}): {exc}") from exc
 
+    diagnostic = stderr.decode("utf-8", errors="replace")
+    if diagnostic.strip():
+        logger.info("movies_x8rr_worker_log media=%s tmdb=%s details=%s",
+                    request.media_type, request.tmdb_id, diagnostic[-6000:])
     if process.returncode != 0:
-        detail = stderr.decode("utf-8", errors="replace")[-3000:]
+        detail = diagnostic[-3000:]
         raise RuntimeError(f"Vendored movies-x8rr worker exited {process.returncode}: {detail}")
     try:
         worker_result = json.loads(stdout.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        detail = stderr.decode("utf-8", errors="replace")[-2000:]
+        detail = diagnostic[-2000:]
         raise RuntimeError(f"Vendored movies-x8rr worker returned invalid JSON: {detail}") from exc
     streams = worker_result.get("streams") if isinstance(worker_result, dict) else None
     if not isinstance(streams, list):

@@ -21,3 +21,11 @@ def test_streams_to_events_groups_providers_and_preserves_headers():
 
 def test_empty_scrape_has_terminal_event():
     assert streams_to_events([]) == [{"type": "done", "total": 0}]
+
+
+def test_vendored_worker_keeps_pstream_failure_isolated():
+    from pathlib import Path
+    worker = (Path(__file__).resolve().parents[1] / "vendor" / "movies-x8rr" / "worker.js").read_text()
+    assert 'await import("./src/providers.js")' in worker
+    assert 'await import("./src/pstream.js")' in worker
+    assert "P-Stream unavailable; continuing with custom providers" in worker
