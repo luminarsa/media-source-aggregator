@@ -1,23 +1,22 @@
-"""Adapter for the isolated movies-x8rr Bun extraction service.
-
-The scraper runtime is deliberately kept outside this FastAPI process. This
-adapter translates its stream list into the aggregator's existing resolver
-event format, so the public response schema remains unchanged.
-"""
+"""Run the vendored movies-x8rr JavaScript extraction engine locally with Bun."""
+import asyncio
+import json
 import logging
 import os
+from pathlib import Path
 from typing import Any
-
-import httpx
 
 from app.normalizer import normalize_events
 from app.schemas import SourceRequest
 
 logger = logging.getLogger("media-source-aggregator.movies_x8rr")
+ROOT = Path(__file__).resolve().parent.parent
+WORKER_DIR = ROOT / "vendor" / "movies-x8rr"
+WORKER_FILE = WORKER_DIR / "worker.js"
 
 
 def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Group streams by provider and convert them into normalizer events."""
+    """Group extracted streams by provider and preserve playback metadata."""
     grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for stream in streams:
         if not isinstance(stream, dict):
@@ -47,7 +46,6 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "source_provider_name": provider_name,
             }
             links.append({key: value for key, value in link.items() if value not in (None, "")})
-
         events.append({
             "type": "result",
             "result": {
@@ -59,7 +57,7 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "success": bool(links),
                 "links": links,
                 "metadata": {
-                    "adapter": "movies-x8rr",
+                    "adapter": "vendored-movies-x8rr",
                     "provider": provider,
                     "provider_name": provider_name,
                     "stream_count": len(links),
@@ -71,53 +69,64 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
-    """Fetch movie/episode streams from the separately deployed Bun service."""
-    base_url = os.getenv("MOVIES_X8RR_BASE_URL", "").strip().rstrip("/")
-    if not base_url:
-        output = normalize_events(request, [])
-        output["upstream"] = None
-        output["upstream_event_count"] = 0
-        output["upstream_disabled"] = True
-        return output
-
-    if request.media_type == "tv":
-        path = (
-            f"/api/stream/tv/{request.tmdb_id}/"
-            f"{request.season}/{request.episode}"
-        )
-    else:
-        path = f"/api/stream/movie/{request.tmdb_id}"
-
-    timeout = httpx.Timeout(
-        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "8")),
-        read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "35")),
-        write=8,
-        pool=8,
-    )
-    headers = {"Accept": "application/json", "User-Agent": "LuminaMediaSourceAggregator/1.0"}
-
+    """Run original x8rr providers and P-Stream for either a movie or TV episode."""
+    if not WORKER_FILE.is_file():
+        raise RuntimeError("Vendored movies-x8rr worker is missing from this deployment.")
+    bun_bin = os.getenv("BUN_BIN", str(Path.home() / ".bun" / "bin" / "bun"))
+    timeout = float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "24"))
+    payload = {
+        "tmdbId": request.tmdb_id,
+        "mediaType": request.media_type,
+        "season": request.season,
+        "episode": request.episode,
+    }
+    # The scraper receives only runtime essentials and its TMDB credential, not the
+    # aggregator's unrelated upstream API tokens or service secrets.
+    worker_env = {
+        key: value for key, value in os.environ.items()
+        if key in {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "TZ"}
+    }
+    worker_env["TMDB_API_KEY"] = os.getenv("TMDB_API_KEY", "")
+    worker_env["NODE_ENV"] = "production"
+    process = None
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.get(f"{base_url}{path}", headers=headers)
-            response.raise_for_status()
-            payload = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning(
-            "movies_x8rr_request_failed media=%s tmdb=%s season=%s episode=%s error=%s",
-            request.media_type, request.tmdb_id, request.season, request.episode, exc,
+        process = await asyncio.create_subprocess_exec(
+            bun_bin, "run", str(WORKER_FILE), cwd=str(WORKER_DIR), env=worker_env,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
         )
-        raise RuntimeError(f"movies-x8rr: {exc}") from exc
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(json.dumps(payload).encode("utf-8")), timeout=timeout
+        )
+    except asyncio.TimeoutError as exc:
+        if process is not None:
+            process.kill()
+            await process.wait()
+        raise RuntimeError(f"Vendored movies-x8rr scraper exceeded {timeout:g}s deadline.") from exc
+    except OSError as exc:
+        raise RuntimeError(f"Unable to start Bun scraper worker ({bun_bin}): {exc}") from exc
 
-    streams = payload.get("streams") if isinstance(payload, dict) else None
+    if process.returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace")[-3000:]
+        raise RuntimeError(f"Vendored movies-x8rr worker exited {process.returncode}: {detail}")
+    try:
+        worker_result = json.loads(stdout.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        detail = stderr.decode("utf-8", errors="replace")[-2000:]
+        raise RuntimeError(f"Vendored movies-x8rr worker returned invalid JSON: {detail}") from exc
+    streams = worker_result.get("streams") if isinstance(worker_result, dict) else None
     if not isinstance(streams, list):
-        raise RuntimeError("movies-x8rr returned an unexpected response: missing streams array.")
+        raise RuntimeError("Vendored movies-x8rr worker returned no streams array.")
+    if worker_result.get("error"):
+        logger.warning("movies_x8rr_worker_error media=%s tmdb=%s error=%s",
+                       request.media_type, request.tmdb_id, worker_result["error"])
 
     events = streams_to_events(streams)
     output = normalize_events(request, events)
-    output["upstream"] = "movies-x8rr"
+    output["upstream"] = "movies-x8rr-vendored"
     output["upstream_event_count"] = len(events)
     logger.info(
-        "movies_x8rr_resolution_complete media=%s tmdb=%s season=%s episode=%s streams=%s resolvers=%s",
+        "movies_x8rr_local_resolution_complete media=%s tmdb=%s season=%s episode=%s streams=%s resolvers=%s",
         request.media_type, request.tmdb_id, request.season, request.episode,
         len(streams), output.get("total_resolvers", 0),
     )

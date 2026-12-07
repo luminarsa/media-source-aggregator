@@ -122,10 +122,11 @@ uses an IMDb ID for OpenSubtitles, while the current aggregator request schema o
 guarantees a TMDB ID. No IMDb ID is guessed.
 
 
-## movies-x8rr extraction backend (optional)
+## Vendored movies-x8rr extraction engine
 
-The aggregator can consume the separately deployed Bun service from [luminarsa/movies-x8rr](https://github.com/luminarsa/movies-x8rr). Set `MOVIES_X8RR_BASE_URL` to that service's origin (for example, its Render URL). The adapter calls its existing movie/TV stream endpoints and normalizes each provider into the current `results` / `variants` response contract. No public endpoint or player-facing JSON fields are changed.
+The aggregator vendors the original provider and P-Stream extraction modules from [luminarsa/movies-x8rr](https://github.com/luminarsa/movies-x8rr) under `vendor/movies-x8rr`. They execute locally inside the aggregator deployment through a Bun worker; no second Render service or external scraper URL is used. Movie and TV episode requests use the same provider extraction, embed resolution, stream liveness checks, request headers, token handling, and provider-specific logic as the source project. Results are normalized into the existing aggregator response contract, so the Lumina player does not need a schema change.
 
-The backend is optional: when `MOVIES_X8RR_BASE_URL` is blank, the adapter is disabled. Deploy it separately using its Dockerfile, then set the URL in the aggregator's environment and redeploy. Keep the services private to each other where your hosting platform permits, and do not place TMDB or other aggregator secrets in the scraper service.
+Set `TMDB_API_KEY` in Render for P-Stream metadata lookups. The custom x8rr providers still run if P-Stream metadata lookup is unavailable. Render installs Bun and the vendored JavaScript dependencies during the build.
 
-**Security:** movies-x8rr documents that some extractors execute third-party JavaScript using Node's `vm`, which is not a security boundary. Run that service in an isolated container with no sensitive environment variables, no mounted host credentials, and restricted permissions. Review the upstream code and its dependencies before deployment.
+**Security:** some upstream extractors execute third-party JavaScript with Node's `vm`, which is not a security boundary. The worker runs as a child process with a restricted environment, but shares the aggregator container. Review upstream modules and dependencies before production use.
+
