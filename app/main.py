@@ -146,7 +146,8 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
         "variants_with_subtitles": sum(
             1 for variant in english_variants if variant.get("has_subtitles")
         ),
-        "results": results,\n        "variants": variants,
+        "results": results,
+        "variants": variants,
         "subtitles": subtitles,
         "global_subtitles": global_subtitles,
         "subtitle_count": len(subtitles),
