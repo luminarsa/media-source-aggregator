@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -50,7 +51,7 @@ def _is_source_event(line: str) -> bool:
 
 async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
     endpoint = os.getenv("ZXC_RACE_URL", "https://zxcstream-mirror.ai.studio/api/goat/race")
-    timeout = httpx.Timeout(connect=15, read=90, write=20, pool=15)
+    timeout = httpx.Timeout(connect=12, read=min(30.0, max(8.0, float(os.getenv("ZXC_READ_TIMEOUT_SECONDS", "18")))), write=15, pool=10)
     headers = {
         "Accept": "application/x-ndjson, application/json",
         "Content-Type": "application/json",
@@ -77,7 +78,41 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
                 if "ndjson" not in content_type and "json" not in content_type:
                     raise RuntimeError(f"Unexpected ZXC content type: {content_type or 'missing'}")
                 lines = []
-                async for line in response.aiter_lines():
+                # ZXC is a streaming race. Once we have a playable source,
+                # don't hold the whole API request open for the provider's
+                # final "done" event: collect a short grace window for any
+                # additional fast results, then normalize what has arrived.
+                grace_seconds = min(
+                    5.0,
+                    max(0.25, float(os.getenv("ZXC_POST_FIRST_SOURCE_GRACE_SECONDS", "1.5"))),
+                )
+                first_source_at = None
+                line_iterator = response.aiter_lines().__aiter__()
+                while True:
+                    try:
+                        if first_source_at is None:
+                            line = await line_iterator.__anext__()
+                        else:
+                            remaining = grace_seconds - (time.perf_counter() - first_source_at)
+                            if remaining <= 0:
+                                logger.info(
+                                    "zxc_early_stop_after_source media=%s tmdb=%s grace_ms=%s events=%s",
+                                    request.media_type, request.tmdb_id,
+                                    round(grace_seconds * 1000), len(lines),
+                                )
+                                break
+                            line = await asyncio.wait_for(
+                                line_iterator.__anext__(), timeout=remaining
+                            )
+                    except asyncio.TimeoutError:
+                        logger.info(
+                            "zxc_early_stop_after_source media=%s tmdb=%s grace_ms=%s events=%s",
+                            request.media_type, request.tmdb_id,
+                            round(grace_seconds * 1000), len(lines),
+                        )
+                        break
+                    except StopAsyncIteration:
+                        break
                     if not line.strip():
                         continue
                     lines.append(line)
@@ -96,6 +131,7 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
                             pass
                     if not first_source_logged and _is_source_event(line):
                         first_source_logged = True
+                        first_source_at = time.perf_counter()
                         logger.info(
                             "zxc_first_successful_source_event media=%s tmdb=%s elapsed_ms=%s",
                             request.media_type, request.tmdb_id, elapsed_ms,
