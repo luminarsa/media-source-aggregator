@@ -91,7 +91,7 @@ def test_x8rr_tv_streams_normalize_to_descending_quality():
     ]
     request = SourceRequest(tmdbId="66732", mediaType="tv", season=1, episode=1)
     output = normalize_events(request, streams_to_events(streams))
-    qualities = [v["quality"] for v in output["variants"]]
+    qualities = [v["quality"] for resolver in output["results"] for v in resolver["variants"]]
     assert qualities == ["2160p", "720p", "480p"]
     assert output["request"]["mediaType"] == "tv"
     assert output["request"]["season"] == 1
