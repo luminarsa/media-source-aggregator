@@ -101,6 +101,20 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 
     subtitles = dedupe_tracks(subtitles)
     global_subtitles = dedupe_tracks(global_subtitles)
+    # Sort each resolver's streams and then rank resolvers by their best stream.
+    for resolver in results:
+        resolver["variants"] = sorted(
+            resolver.get("variants") or [],
+            key=lambda variant: _quality_rank(variant.get("quality")),
+            reverse=True,
+        )
+    results.sort(
+        key=lambda resolver: max(
+            (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
+            default=0,
+        ),
+        reverse=True,
+    )
     variants = [
         variant
         for resolver in results
