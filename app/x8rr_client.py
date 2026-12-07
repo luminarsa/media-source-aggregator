@@ -20,8 +20,9 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for stream in streams:
         if not isinstance(stream, dict):
             continue
-        url = stream.get("url")
-        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        raw_url = stream.get("url")
+        url = raw_url.strip() if isinstance(raw_url, str) else ""
+        if not url.startswith(("http://", "https://")):
             continue
         provider = str(stream.get("provider") or "movies-x8rr")
         provider_name = str(stream.get("providerName") or provider)
@@ -76,8 +77,8 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     language = language_name
 
             link = {
-                "url": stream["url"],
-                "type": stream.get("type") or "hls",
+                "url": url,
+                "type": stream.get("type") or ("file" if re.search(r"\\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
                 "quality": quality,
                 "lang": language,
                 "langName": language_name,
@@ -180,9 +181,16 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
         raise RuntimeError("x8rr returned an unexpected response; expected a JSON object.")
     if payload.get("error"):
         raise RuntimeError(f"x8rr scraper error: {payload['error']}")
+    # Accept the documented {streams:[...]} contract and common wrappers
+    # returned by adapters without silently discarding otherwise valid data.
     streams = payload.get("streams")
+    if streams is None and isinstance(payload.get("data"), dict):
+        streams = payload["data"].get("streams")
     if not isinstance(streams, list):
-        raise RuntimeError("x8rr response did not contain a streams array.")
+        raise RuntimeError(
+            "x8rr response did not contain a streams array "
+            f"(keys={sorted(payload.keys())})."
+        )
 
     events = streams_to_events(streams)
     output = normalize_events(request, events)
