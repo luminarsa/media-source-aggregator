@@ -4,9 +4,18 @@ FastAPI service that accepts TMDB movie or TV episode identifiers, calls the con
 
 ## Render deployment
 
-- Build: `pip install -r requirements.txt`
-- Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+**This repository is a Python Render Web Service. It is not a Bun service.** FastAPI/Uvicorn is the main application runtime; Bun is installed as a secondary runtime solely to execute the vendored JavaScript `movies-x8rr` worker as a local subprocess.
+
+Use the committed `render.yaml` commands (or the equivalent commands below) so the Python and Bun runtimes are installed in the same service filesystem:
+
+- Runtime: **Python**
+- Build command: `bash scripts/render_build.sh`
+- Start command: `bash scripts/render_start.sh`
 - Health check: `/health`
+
+The build script installs Python requirements and Playwright, installs Bun under `.render/bun` inside the service checkout, then installs the vendored scraper's locked JavaScript dependencies. The start script verifies that exact Bun executable and launches Uvicorn. The Python adapter uses the same project-local Bun path, so it does not depend on Render's `HOME` or an incidental system PATH.
+
+If configuring the Render service manually, set **Runtime = Python** and use those exact build/start commands. Do not create a separate Bun service, and do not use `bun run` as the Render service start command.
 
 Environment variables:
 

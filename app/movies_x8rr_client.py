@@ -73,7 +73,21 @@ async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     """Run original x8rr providers and P-Stream for either a movie or TV episode."""
     if not WORKER_FILE.is_file():
         raise RuntimeError("Vendored movies-x8rr worker is missing from this deployment.")
-    bun_bin = os.getenv("BUN_BIN") or shutil.which("bun") or str(Path.home() / ".bun" / "bin" / "bun")
+    # Prefer the project-local Render installation. This path is independent of
+    # HOME and is shared by the build/start scripts and the Python worker.
+    candidates = [
+        os.getenv("BUN_BIN"),
+        str(ROOT / ".render" / "bun" / "bin" / "bun"),
+        shutil.which("bun"),
+        str(Path.home() / ".bun" / "bin" / "bun"),
+    ]
+    bun_bin = next((candidate for candidate in candidates if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK)), None)
+    if not bun_bin:
+        checked = ", ".join(candidate for candidate in candidates if candidate)
+        raise RuntimeError(
+            "Bun executable not found. Expected the Render build step to install "
+            f"the secondary Bun runtime. Checked: {checked}"
+        )
     timeout = float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "30"))
     payload = {
         "tmdbId": request.tmdb_id,
@@ -85,7 +99,7 @@ async def fetch_movies_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     # aggregator's unrelated upstream API tokens or service secrets.
     worker_env = {
         key: value for key, value in os.environ.items()
-        if key in {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "TZ"}
+        if key in {"PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "TZ", "BUN_INSTALL", "BUN_BIN"}
     }
     worker_env["TMDB_API_KEY"] = os.getenv("TMDB_API_KEY", "")
     worker_env["NODE_ENV"] = "production"
