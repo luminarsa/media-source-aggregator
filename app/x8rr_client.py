@@ -62,7 +62,7 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
             headers = stream.get("headers") if isinstance(stream.get("headers"), dict) else {}
             link = {
                 "url": url,
-                "type": stream.get("type") or ("file" if re.search(r"\\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
+                "type": stream.get("type") or ("file" if re.search(r"\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
                 "quality": quality,
                 "lang": language,
                 "langName": language_name,
