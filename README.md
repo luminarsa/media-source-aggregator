@@ -120,3 +120,12 @@ run and the failure is recorded in the normal provider logs.
 Vivarium's subtitle lookup is not enabled yet: the public extension implementation
 uses an IMDb ID for OpenSubtitles, while the current aggregator request schema only
 guarantees a TMDB ID. No IMDb ID is guessed.
+
+
+## movies-x8rr extraction backend (optional)
+
+The aggregator can consume the separately deployed Bun service from [luminarsa/movies-x8rr](https://github.com/luminarsa/movies-x8rr). Set `MOVIES_X8RR_BASE_URL` to that service's origin (for example, its Render URL). The adapter calls its existing movie/TV stream endpoints and normalizes each provider into the current `results` / `variants` response contract. No public endpoint or player-facing JSON fields are changed.
+
+The backend is optional: when `MOVIES_X8RR_BASE_URL` is blank, the adapter is disabled. Deploy it separately using its Dockerfile, then set the URL in the aggregator's environment and redeploy. Keep the services private to each other where your hosting platform permits, and do not place TMDB or other aggregator secrets in the scraper service.
+
+**Security:** movies-x8rr documents that some extractors execute third-party JavaScript using Node's `vm`, which is not a security boundary. Run that service in an isolated container with no sensitive environment variables, no mounted host credentials, and restricted permissions. Review the upstream code and its dependencies before deployment.
