@@ -12,8 +12,6 @@ from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
-from app.vidlink_client import fetch_vidlink_sources
-from app.vivarium_client import fetch_vivarium_sources
 from app.movies_x8rr_client import fetch_movies_x8rr_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -48,8 +46,6 @@ _background_refreshes: set[asyncio.Task] = set()
 
 
 def _cache_key(request: SourceRequest) -> str:
-    # TMDB coordinates are the canonical identity. Titles/date metadata can
-    # differ between callers but must not fragment the same movie/episode cache.
     if request.media_type == "tv":
         return f"tv:{request.tmdb_id}:{request.season}:{request.episode}"
     return f"movie:{request.tmdb_id}"
@@ -139,16 +135,17 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
+    # The x8rr implementation is vendored into this service. Do not call
+    # standalone VidLink/Vivarium resolvers: their provider coverage belongs
+    # inside the x8rr engine and running them separately duplicated work.
     outcomes = await asyncio.gather(
         fetch_zxc_sources(request),
-        fetch_vidlink_sources(request),
-        fetch_vivarium_sources(request),
         fetch_movies_x8rr_sources(request),
         return_exceptions=True,
     )
     catalogues = []
     errors = []
-    for name, outcome in zip(("zxc", "vidlink", "vivarium", "movies-x8rr"), outcomes):
+    for name, outcome in zip(("zxc", "movies-x8rr"), outcomes):
         if isinstance(outcome, Exception):
             errors.append(f"{name}: {outcome}")
             logger.warning(
@@ -163,8 +160,6 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
 
     result = _merge_catalogues(catalogues)
     elapsed_ms = round((time.perf_counter() - started) * 1000)
-    # Avoid caching empty/error catalogues: a short-lived provider outage
-    # should not poison the cache for otherwise valid content.
     if result.get("successful_resolvers", 0) > 0 and result.get("results"):
         await cache.set_value(key, result)
     logger.info(
@@ -185,10 +180,8 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
 
 
 async def _refresh_stale(request: SourceRequest, key: str) -> None:
-    """Refresh an expired-but-retained catalogue without delaying its caller."""
     lock = _lock_for(key)
     async with lock:
-        # Another request may already have refreshed this entry.
         if await cache.get_fresh(key) is not None:
             return
         token = await cache.acquire_lock(key)
@@ -230,8 +223,6 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
         _schedule_refresh(request, key)
         return stale
 
-    # A local lock coalesces concurrent requests in this worker. Recheck the
-    # cache after acquiring it because the previous waiter may have populated it.
     async with _lock_for(key):
         cached = None if force_refresh else await cache.get_fresh(key)
         if cached is not None:
@@ -240,8 +231,6 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
 
         token = await cache.acquire_lock(key)
         if token is None:
-            # Another Render instance is resolving the same item. Wait briefly
-            # for its result rather than launching another expensive resolver race.
             wait_started = time.perf_counter()
             while time.perf_counter() - wait_started < 100:
                 await asyncio.sleep(0.25)
@@ -249,8 +238,6 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
                 if cached is not None:
                     logger.info("source_cache_distributed_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
                     return cached
-            # If the other worker is still resolving, proceed rather than
-            # leaving this playback request blocked indefinitely.
             token = None
 
         try:
