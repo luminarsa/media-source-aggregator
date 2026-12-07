@@ -114,6 +114,20 @@ def _language_values(value: Any) -> list[str]:
     return values
 
 
+def _quality_rank(value: Any) -> int:
+    """Return a numeric resolution rank without assuming which tiers exist."""
+    text = str(value or "").strip().lower().replace(" ", "")
+    if not text:
+        return 0
+    aliases = (("4k", 2160), ("uhd", 2160), ("8k", 4320), ("2k", 1440), ("qhd", 1440), ("fullhd", 1080))
+    for token, rank in aliases:
+        if token in text:
+            return rank
+    import re
+    match = re.search(r"(?<!\\d)(\\d{3,4})(?:p)?", text)
+    return int(match.group(1)) if match else 0
+
+
 def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     language = _first(item.get("lang"), item.get("language"))
@@ -213,7 +227,7 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
             "languages": languages,
             "has_english": "en" in languages,
             "has_subtitles": bool(subtitles) or any(v["has_subtitles"] for v in variants),
-            "qualities": list(dict.fromkeys(v["quality"] for v in variants if v["quality"])),
+            "qualities": sorted(\n                dict.fromkeys(v["quality"] for v in variants if v["quality"]),\n                key=_quality_rank, reverse=True,\n            ),
             "formats": list(dict.fromkeys(v["type"] for v in variants if v["type"])),
         },
         "metadata": {k: v for k, v in raw.items() if k not in known},
@@ -262,7 +276,7 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
 
     global_subtitles = _dedupe_tracks(global_subtitles)
     successful = sum(1 for item in results if item["success"])
-    variants = [v for item in results for v in item["variants"]]
+    for item in results:\n        item["variants"].sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)\n    results.sort(\n        key=lambda item: max((_quality_rank(v.get("quality")) for v in item["variants"]), default=0),\n        reverse=True,\n    )\n    variants = [v for item in results for v in item["variants"]]
     english = [
         v for v in variants
         if v["language_code"] == "en" or "en" in v.get("multi_languages", [])
