@@ -106,6 +106,9 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
         for resolver in results
         for variant in (resolver.get("variants") or [])
     ]
+    # Also expose one globally ordered stream list while retaining the
+    # resolver-nested schema for existing clients.
+    variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
     english_variants = [
         variant for variant in variants
         if variant.get("language_code") == "en"
@@ -129,7 +132,7 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
         "variants_with_subtitles": sum(
             1 for variant in english_variants if variant.get("has_subtitles")
         ),
-        "results": results,
+        "results": results,\n        "variants": variants,
         "subtitles": subtitles,
         "global_subtitles": global_subtitles,
         "subtitle_count": len(subtitles),
