@@ -30,15 +30,34 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (provider, provider_name), items in grouped.items():
         links = []
         for stream in items:
+            # X8RR often encodes quality in the HLS path (for example /720/
+            # or /hls_mps/.../480/) rather than in an explicit quality field.
+            import re
+            quality = stream.get("quality") or stream.get("resolution") or stream.get("height")
+            if quality is None:
+                match = re.search(r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?/", stream["url"], re.IGNORECASE)
+                quality = f"{match.group(1)}p" if match else None
+
+            # Some X8RR variants encode the audio language in providerName:
+            # "VidZee English", "VidRock Lyra (Hindi)", etc.
+            import re
+            language = stream.get("language") or stream.get("lang")
+            language_name = stream.get("languageName") or stream.get("langName")
+            if not language:
+                suffix = re.search(r"(?:\\(([^()]*)\\)|\\b(English|Hindi|Telugu|Tamil|Kannada|Malayalam|Bengali|Arabic|Spanish|French)\\s*$)", provider_name, re.IGNORECASE)
+                if suffix:
+                    language_name = (suffix.group(1) or suffix.group(2)).strip()
+                    language = language_name
+
             link = {
                 "url": stream["url"],
                 "type": stream.get("type") or "hls",
-                "quality": stream.get("quality"),
-                "lang": stream.get("language") or stream.get("lang"),
-                "langName": stream.get("languageName") or stream.get("langName"),
+                "quality": quality,
+                "lang": language,
+                "langName": language_name,
                 "subtitles": stream.get("subtitles") or [],
                 "audioTracks": stream.get("audioTracks") or stream.get("audio_tracks") or [],
-                # Kept in the normalized variant metadata for the player.
+                # Keep the exact per-stream headers for playback requests.
                 "request_headers": stream.get("headers") if isinstance(stream.get("headers"), dict) else {},
                 "source_provider": provider,
                 "source_provider_name": provider_name,
