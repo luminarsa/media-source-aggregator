@@ -1,5 +1,6 @@
 """HTTP adapter for the separately deployed movies-x8rr scraper."""
 import logging
+import time
 import os
 from typing import Any
 from urllib.parse import quote
@@ -73,7 +74,18 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
     else:
         path = f"/api/stream/movie/{quote(request.tmdb_id, safe='')}"
     endpoint = base_url + path
-    timeout = httpx.Timeout(connect=60, read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "40")), write=12, pool=12)
+    timeout = httpx.Timeout(
+        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "30")),
+        read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "90")),
+        write=15,
+        pool=15,
+    )
+    started = time.perf_counter()
+    logger.info(
+        "x8rr_external_request_started media=%s tmdb=%s season=%s episode=%s endpoint=%s read_timeout=%ss",
+        request.media_type, request.tmdb_id, request.season, request.episode,
+        endpoint, timeout.read,
+    )
 
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
@@ -81,13 +93,43 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
                 "Accept": "application/json",
                 "User-Agent": "Lumina-Media-Source-Aggregator/1.0",
             })
+            elapsed_ms = round((time.perf_counter() - started) * 1000)
+            logger.info(
+                "x8rr_external_http_response status=%s elapsed_ms=%s content_type=%s bytes=%s endpoint=%s",
+                response.status_code, elapsed_ms, response.headers.get("content-type"),
+                len(response.content), endpoint,
+            )
             response.raise_for_status()
-            payload = response.json()
+            try:
+                payload = response.json()
+            except ValueError as exc:
+                preview = response.text[:300].replace("\\n", " ")
+                raise RuntimeError(
+                    f"x8rr returned non-JSON content (HTTP {response.status_code}, "
+                    f"content-type={response.headers.get('content-type')!r}, body={preview!r})"
+                ) from exc
+    except httpx.TimeoutException as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        logger.warning(
+            "x8rr_external_timeout exception=%s elapsed_ms=%s endpoint=%s detail=%r",
+            type(exc).__name__, elapsed_ms, endpoint, exc,
+        )
+        raise RuntimeError(
+            f"x8rr request timed out after {elapsed_ms}ms ({type(exc).__name__}); "
+            f"endpoint={endpoint}; read_timeout={timeout.read}s"
+        ) from exc
     except httpx.HTTPStatusError as exc:
         detail = exc.response.text[:500]
         raise RuntimeError(f"x8rr returned HTTP {exc.response.status_code}: {detail}") from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise RuntimeError(f"Could not fetch valid JSON from x8rr ({endpoint}): {exc}") from exc
+    except httpx.RequestError as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000)
+        logger.warning(
+            "x8rr_external_request_error exception=%s elapsed_ms=%s endpoint=%s detail=%r",
+            type(exc).__name__, elapsed_ms, endpoint, exc,
+        )
+        raise RuntimeError(
+            f"x8rr network request failed ({type(exc).__name__}) after {elapsed_ms}ms: {exc!r}"
+        ) from exc
 
     if not isinstance(payload, dict):
         raise RuntimeError("x8rr returned an unexpected response; expected a JSON object.")
