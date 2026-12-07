@@ -172,20 +172,42 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     )
     catalogues = []
     errors = []
+    provider_status = []
     for name, outcome in zip(("zxc", "movies-x8rr"), outcomes):
         if isinstance(outcome, Exception):
-            errors.append(f"{name}: {outcome}")
+            error = str(outcome)[:500]
+            errors.append(f"{name}: {error}")
+            provider_status.append({
+                "provider": name,
+                "status": "error",
+                "error": error,
+                "resolver_count": 0,
+                "variant_count": 0,
+            })
             logger.warning(
                 "source_provider_failed provider=%s media=%s tmdb=%s error=%s",
                 name, request.media_type, request.tmdb_id, outcome,
             )
         else:
             catalogues.append(outcome)
+            provider_results = outcome.get("results") or []
+            provider_status.append({
+                "provider": name,
+                "status": "ok" if provider_results else "empty",
+                "error": None,
+                "resolver_count": len(provider_results),
+                "variant_count": sum(
+                    len(item.get("variants") or []) for item in provider_results
+                ),
+            })
 
     if not catalogues:
         raise RuntimeError("; ".join(errors) or "All source providers failed.")
 
     result = _merge_catalogues(catalogues)
+    # Make a failed or empty upstream visible instead of silently returning a
+    # seemingly complete catalogue from whichever provider happened to work.
+    result["provider_status"] = provider_status
     elapsed_ms = round((time.perf_counter() - started) * 1000)
     if result.get("successful_resolvers", 0) > 0 and result.get("results"):
         await cache.set_value(key, result)

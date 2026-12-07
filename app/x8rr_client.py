@@ -125,8 +125,11 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
         path = f"/api/stream/movie/{quote(request.tmdb_id, safe='')}"
     endpoint = base_url + path
     timeout = httpx.Timeout(
-        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "30")),
-        read=float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "90")),
+        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "20")),
+        # Scraping fans out across multiple providers and can legitimately take
+        # longer than the old 40s Render override. Never let a stale low value
+        # silently cut off the X8RR request before its provider race completes.
+        read=max(120.0, float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "120"))),
         write=15,
         pool=15,
     )

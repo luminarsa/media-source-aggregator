@@ -56,7 +56,7 @@ async def get_fresh(key: str) -> dict[str, Any] | None:
     client = _redis()
     if client is not None:
         try:
-            value = await client.get(f"msa:v1:fresh:{key}")
+            value = await client.get(f"msa:v2:fresh:{key}")
             if value:
                 return json.loads(value)
         except Exception:
@@ -68,7 +68,7 @@ async def get_stale(key: str) -> dict[str, Any] | None:
     client = _redis()
     if client is not None:
         try:
-            value = await client.get(f"msa:v1:stale:{key}")
+            value = await client.get(f"msa:v2:stale:{key}")
             if value:
                 return json.loads(value)
         except Exception:
@@ -92,8 +92,8 @@ async def set_value(key: str, value: dict[str, Any]) -> None:
     if client is not None:
         try:
             pipe = client.pipeline(transaction=False)
-            pipe.set(f"msa:v1:fresh:{key}", payload, ex=fresh_ttl)
-            pipe.set(f"msa:v1:stale:{key}", payload, ex=fresh_ttl + stale_ttl)
+            pipe.set(f"msa:v2:fresh:{key}", payload, ex=fresh_ttl)
+            pipe.set(f"msa:v2:stale:{key}", payload, ex=fresh_ttl + stale_ttl)
             await pipe.execute()
         except Exception:
             logger.warning("Redis cache write failed; retaining local cache", exc_info=True)
@@ -105,7 +105,7 @@ async def acquire_lock(key: str, ttl_seconds: int = 120) -> str | None:
         return "local-cache-only"
     token = uuid.uuid4().hex
     try:
-        acquired = await client.set(f"msa:v1:lock:{key}", token, nx=True, ex=ttl_seconds)
+        acquired = await client.set(f"msa:v2:lock:{key}", token, nx=True, ex=ttl_seconds)
         return token if acquired else None
     except Exception:
         logger.warning("Redis lock acquisition failed; continuing with process-local coalescing", exc_info=True)
@@ -122,7 +122,7 @@ async def release_lock(key: str, token: str | None) -> None:
         await client.eval(
             "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
             1,
-            f"msa:v1:lock:{key}",
+            f"msa:v2:lock:{key}",
             token,
         )
     except Exception:
