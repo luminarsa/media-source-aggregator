@@ -3,6 +3,6 @@ services:
     name: media-source-aggregator
     runtime: python
     plan: free
-    buildCommand: pip install -r requirements.txt && python -m playwright install chromium --only-shell && curl -fsSL https://bun.sh/install | bash && $HOME/.bun/bin/bun install --cwd vendor/movies-x8rr
+    buildCommand: pip install -r requirements.txt && python -m playwright install chromium --only-shell && curl -fsSL https://bun.sh/install | bash && cd vendor/movies-x8rr && $HOME/.bun/bin/bun install --frozen-lockfile
     startCommand: export PATH="$HOME/.bun/bin:$PATH" && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
