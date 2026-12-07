@@ -20,8 +20,9 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for stream in streams:
         if not isinstance(stream, dict):
             continue
-        url = stream.get("url")
-        if not isinstance(url, str) or not url.startswith(("http://", "https://")):
+        raw_url = stream.get("url")
+        url = raw_url.strip() if isinstance(raw_url, str) else ""
+        if not url.startswith(("http://", "https://")):
             continue
         provider = str(stream.get("provider") or "movies-x8rr")
         provider_name = str(stream.get("providerName") or provider)
@@ -37,24 +38,26 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
             # numeric heights and common 4K labels to the player's expected
             # resolution labels.
             quality = stream.get("quality") or stream.get("resolution") or stream.get("height")
-            if quality is not None:
-                quality_text = str(quality).strip().lower().replace(" ", "")
-                if quality_text.isdigit():
-                    quality = f"{quality_text}p"
-                elif quality_text in {"4k", "uhd", "2160"}:
-                    quality = "2160p"
-                elif quality_text in {"8k", "4320"}:
-                    quality = "4320p"
-                elif quality_text in {"2k", "qhd", "1440"}:
-                    quality = "1440p"
-            else:
+            quality_text = str(quality or "").strip().lower().replace(" ", "")
+            if quality_text.isdigit():
+                quality = f"{quality_text}p"
+            elif quality_text in {"4k", "uhd", "2160"}:
+                quality = "2160p"
+            elif quality_text in {"8k", "4320"}:
+                quality = "4320p"
+            elif quality_text in {"2k", "qhd", "1440"}:
+                quality = "1440p"
+            elif not quality_text or quality_text in {"auto", "unknown", "default"}:
+                # X8RR often omits quality for VidLink MP4s; infer the tier
+                # from URL path segments such as /720/ or /cms_4k/.
+                quality = None
                 url_quality = re.search(
-                    r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?/",
-                    stream["url"], re.IGNORECASE,
+                    r"/(4320|2160|1440|1080|720|576|540|480|360|240)(?:p)?(?:/|\?|$)",
+                    url, re.IGNORECASE,
                 )
                 named_quality = re.search(
-                    r"/(?:cms[_-]?)?(8k|4k|uhd|2k|qhd)(?:[_/-]|\.|$)",
-                    stream["url"], re.IGNORECASE,
+                    r"/(?:cms[_-]?)?(8k|4k|uhd|2k|qhd)(?:[_/-]|\.|\?|$)",
+                    url, re.IGNORECASE,
                 )
                 if url_quality:
                     quality = f"{url_quality.group(1)}p"
@@ -63,6 +66,8 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     quality = "4320p" if tier == "8k" else (
                         "1440p" if tier in {"2k", "qhd"} else "2160p"
                     )
+            else:
+                quality = str(quality).strip()
 
             # Some X8RR variants encode the audio language in providerName:
             # "VidZee English", "VidRock Lyra (Hindi)", etc.
@@ -76,8 +81,8 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     language = language_name
 
             link = {
-                "url": stream["url"],
-                "type": stream.get("type") or "hls",
+                "url": url,
+                "type": stream.get("type") or ("file" if re.search(r"\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
                 "quality": quality,
                 "lang": language,
                 "langName": language_name,
@@ -180,9 +185,16 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
         raise RuntimeError("x8rr returned an unexpected response; expected a JSON object.")
     if payload.get("error"):
         raise RuntimeError(f"x8rr scraper error: {payload['error']}")
+    # Accept the documented {streams:[...]} contract and common wrappers
+    # returned by adapters without silently discarding otherwise valid data.
     streams = payload.get("streams")
+    if streams is None and isinstance(payload.get("data"), dict):
+        streams = payload["data"].get("streams")
     if not isinstance(streams, list):
-        raise RuntimeError("x8rr response did not contain a streams array.")
+        raise RuntimeError(
+            "x8rr response did not contain a streams array "
+            f"(keys={sorted(payload.keys())})."
+        )
 
     events = streams_to_events(streams)
     output = normalize_events(request, events)
