@@ -165,9 +165,23 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
     # ZXC and x8rr are independent external source services.
+    provider_deadline = max(
+        8.0, min(20.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "16")))
+    )
+
+    async def bounded_fetch(name, fetcher):
+        try:
+            return await asyncio.wait_for(fetcher(request), timeout=provider_deadline)
+        except asyncio.TimeoutError as exc:
+            raise RuntimeError(
+                f"{name} exceeded the {provider_deadline:g}s source-resolution deadline"
+            ) from exc
+
+    # Run both upstreams at the same time. A slow/unresponsive service is
+    # isolated at the deadline and cannot hold the whole catalogue open.
     outcomes = await asyncio.gather(
-        fetch_zxc_sources(request),
-        fetch_x8rr_sources(request),
+        bounded_fetch("zxc", fetch_zxc_sources),
+        bounded_fetch("movies-x8rr", fetch_x8rr_sources),
         return_exceptions=True,
     )
     catalogues = []
@@ -289,12 +303,32 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
         token = await cache.acquire_lock(key)
         if token is None:
             wait_started = time.perf_counter()
-            while time.perf_counter() - wait_started < 100:
-                await asyncio.sleep(0.25)
+            lock_wait_seconds = max(
+                1.0, min(8.0, float(os.getenv("CACHE_LOCK_WAIT_SECONDS", "4")))
+            )
+            while time.perf_counter() - wait_started < lock_wait_seconds:
+                await asyncio.sleep(0.2)
                 cached = None if force_refresh else await cache.get_fresh(key)
                 if cached is not None:
                     logger.info("source_cache_distributed_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
                     return cached
+
+            # Reuse a stale catalogue rather than making a user wait behind a
+            # different worker's upstream race. If there is no stale value,
+            # proceed with this request instead of blocking for 100 seconds.
+            stale = None if force_refresh else await cache.get_stale(key)
+            if stale is not None:
+                logger.info(
+                    "source_cache_lock_wait_stale_hit media=%s tmdb=%s waited_ms=%s",
+                    request.media_type, request.tmdb_id,
+                    round((time.perf_counter() - wait_started) * 1000),
+                )
+                return stale
+            logger.warning(
+                "source_cache_lock_wait_expired media=%s tmdb=%s waited_ms=%s; resolving without distributed lock",
+                request.media_type, request.tmdb_id,
+                round((time.perf_counter() - wait_started) * 1000),
+            )
             token = None
 
         try:

@@ -131,12 +131,12 @@ async def fetch_x8rr_sources(request: SourceRequest) -> dict[str, Any]:
         path = f"/api/stream/movie/{quote(request.tmdb_id, safe='')}"
     endpoint = base_url + path
     timeout = httpx.Timeout(
-        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "20")),
+        connect=float(os.getenv("MOVIES_X8RR_CONNECT_TIMEOUT_SECONDS", "8")),
         # Keep the aggregator request bounded. The standalone scraper can
         # still be tuned with an environment variable, but a stale 120s value
         # must not make an API request wait indefinitely behind a cold or
         # unhealthy upstream Render instance.
-        read=min(45.0, max(10.0, float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "30")))),
+        read=min(16.0, max(8.0, float(os.getenv("MOVIES_X8RR_TIMEOUT_SECONDS", "14")))),
         write=15,
         pool=15,
     )
