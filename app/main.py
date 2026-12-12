@@ -169,7 +169,7 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     # The upstream clients need time to connect, receive their response, and
     # normalize it before the aggregator's safety deadline is reached.
     provider_deadline = max(
-        10.0, min(60.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "35")))
+        10.0, min(60.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "40")))
     )
 
     async def bounded_fetch(name, fetcher):
