@@ -165,8 +165,11 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
     # ZXC and x8rr are independent external source services.
+    # This is deliberately longer than either provider's HTTP read timeout.
+    # The upstream clients need time to connect, receive their response, and
+    # normalize it before the aggregator's safety deadline is reached.
     provider_deadline = max(
-        8.0, min(20.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "16")))
+        10.0, min(60.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "35")))
     )
 
     async def bounded_fetch(name, fetcher):
