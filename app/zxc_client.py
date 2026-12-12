@@ -51,7 +51,12 @@ def _is_source_event(line: str) -> bool:
 
 async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
     endpoint = os.getenv("ZXC_RACE_URL", "https://zxcstream-mirror.ai.studio/api/goat/race")
-    timeout = httpx.Timeout(connect=8, read=min(16.0, max(8.0, float(os.getenv("ZXC_READ_TIMEOUT_SECONDS", "12")))), write=15, pool=10)
+    timeout = httpx.Timeout(
+        connect=8,
+        read=min(45.0, max(8.0, float(os.getenv("ZXC_READ_TIMEOUT_SECONDS", "28")))),
+        write=15,
+        pool=10,
+    )
     headers = {
         "Accept": "application/x-ndjson, application/json",
         "Content-Type": "application/json",
