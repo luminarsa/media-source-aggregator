@@ -14,8 +14,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.schemas import SourceRequest
 from app.vidstuck_client import fetch_vidstuck_sources
-from app.vyla_client import fetch_vyla_sources
-from app.x8rr_client import fetch_x8rr_sources
+from app.upstream_streaming import iter_provider_resolver_events
 from app.zxc_client import iter_zxc_events
 
 logger = logging.getLogger("media-source-aggregator.websocket")
@@ -91,6 +90,41 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
                 "resolver_count": count,
             })
 
+    async def produce_incremental(provider: str) -> None:
+        count = 0
+        try:
+            async def consume():
+                nonlocal count
+                async for event in iter_provider_resolver_events(provider, request):
+                    event_type = event.get("type")
+                    if event_type == "resolver_result":
+                        count += 1
+                    await queue.put(event)
+
+            await asyncio.wait_for(consume(), timeout=provider_deadline)
+        except asyncio.TimeoutError:
+            await queue.put({
+                "type": "provider_error",
+                "provider": provider,
+                "error": f"{provider} exceeded the {provider_deadline:g}s MSA provider deadline.",
+            })
+        except Exception as exc:
+            logger.warning(
+                "websocket_provider_failed provider=%s media=%s tmdb=%s error=%s",
+                provider, request.media_type, request.tmdb_id, exc,
+            )
+            await queue.put({
+                "type": "provider_error",
+                "provider": provider,
+                "error": str(exc)[:500],
+            })
+        finally:
+            await queue.put({
+                "type": "provider_complete",
+                "provider": provider,
+                "resolver_count": count,
+            })
+
     async def produce_catalogue(
         provider: str,
         fetcher: Callable[[SourceRequest], Awaitable[dict]],
@@ -143,9 +177,9 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
 
     tasks = [
         asyncio.create_task(produce_zxc()),
-        asyncio.create_task(produce_catalogue("movies-x8rr", fetch_x8rr_sources)),
+        asyncio.create_task(produce_incremental("movies-x8rr")),
         asyncio.create_task(produce_catalogue("vidstuck", fetch_vidstuck_sources)),
-        asyncio.create_task(produce_catalogue("vyla-sdk", fetch_vyla_sources)),
+        asyncio.create_task(produce_incremental("vyla-sdk")),
     ]
 
     completed = set()
