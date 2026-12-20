@@ -90,3 +90,46 @@ def test_x8rr_already_normalized_result_is_not_wrapped_again():
     }
 
     assert _normalize_x8rr_result(request, result) == [result]
+
+
+
+def test_x8rr_cached_sse_event_envelope_is_normalized_individually():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    # X8RR cache-hit events carry resolverId/resolverName/streams at the
+    # top level rather than nesting the resolver under "result".
+    event = {
+        "type": "resolver_result",
+        "requestId": "cached-request",
+        "resolverId": "hexa",
+        "resolverName": "Hexa",
+        "sequence": 1,
+        "completedResolvers": 1,
+        "totalResolvers": 17,
+        "streams": [{
+            "url": "https://media.example/cached-hexa.m3u8",
+            "provider": "hexa",
+            "providerName": "Hexa",
+            "quality": "1080p",
+            "type": "hls",
+        }],
+        "cached": True,
+    }
+
+    raw_result = event.get("result")
+    if raw_result is None:
+        raw_result = event.get("data")
+    if raw_result is None and isinstance(event.get("streams"), list):
+        raw_result = {
+            "resolverId": event.get("resolverId"),
+            "label": event.get("resolverName") or event.get("resolverId"),
+            "streams": event.get("streams"),
+            "cached": event.get("cached", False),
+        }
+
+    normalized = _normalize_x8rr_result(request, raw_result)
+
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "movies-x8rr-hexa"
+    assert normalized[0]["success"] is True
+    assert normalized[0]["variants"][0]["url"] == "https://media.example/cached-hexa.m3u8"
+    assert normalized[0]["variants"][0]["quality"] == "1080p"
