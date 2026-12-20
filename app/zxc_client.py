@@ -49,7 +49,16 @@ def _is_source_event(line: str) -> bool:
         return False
 
 
-async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
+async def iter_zxc_events(
+    request: SourceRequest,
+    *,
+    stop_after_first_source_grace: bool = False,
+):
+    """Yield normalized ZXC resolver results as soon as their NDJSON events arrive.
+
+    This adapter owns the incremental handling inside MSA. The remote ZXC
+    scraper is consumed as-is; no changes to that service are required.
+    """
     endpoint = os.getenv("ZXC_RACE_URL", "https://zxcstream-mirror.ai.studio/api/goat/race")
     timeout = httpx.Timeout(
         connect=8,
@@ -72,7 +81,7 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
     request_started = time.perf_counter()
     first_source_logged = False
     first_result_logged = False
-
+    sequence = 0
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             async with client.stream("POST", endpoint, json=_race_payload(request), headers=headers) as response:
@@ -82,11 +91,7 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
                 content_type = response.headers.get("content-type", "")
                 if "ndjson" not in content_type and "json" not in content_type:
                     raise RuntimeError(f"Unexpected ZXC content type: {content_type or 'missing'}")
-                lines = []
-                # ZXC is a streaming race. Once we have a playable source,
-                # don't hold the whole API request open for the provider's
-                # final "done" event: collect a short grace window for any
-                # additional fast results, then normalize what has arrived.
+
                 grace_seconds = min(
                     5.0,
                     max(0.25, float(os.getenv("ZXC_POST_FIRST_SOURCE_GRACE_SECONDS", "1.5"))),
@@ -95,53 +100,80 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
                 line_iterator = response.aiter_lines().__aiter__()
                 while True:
                     try:
-                        if first_source_at is None:
-                            line = await line_iterator.__anext__()
-                        else:
+                        if stop_after_first_source_grace and first_source_at is not None:
                             remaining = grace_seconds - (time.perf_counter() - first_source_at)
                             if remaining <= 0:
                                 logger.info(
                                     "zxc_early_stop_after_source media=%s tmdb=%s grace_ms=%s events=%s",
                                     request.media_type, request.tmdb_id,
-                                    round(grace_seconds * 1000), len(lines),
+                                    round(grace_seconds * 1000), sequence,
                                 )
                                 break
-                            line = await asyncio.wait_for(
-                                line_iterator.__anext__(), timeout=remaining
-                            )
+                            line = await asyncio.wait_for(line_iterator.__anext__(), timeout=remaining)
+                        else:
+                            line = await line_iterator.__anext__()
                     except asyncio.TimeoutError:
                         logger.info(
                             "zxc_early_stop_after_source media=%s tmdb=%s grace_ms=%s events=%s",
                             request.media_type, request.tmdb_id,
-                            round(grace_seconds * 1000), len(lines),
+                            round(grace_seconds * 1000), sequence,
                         )
                         break
                     except StopAsyncIteration:
                         break
+
                     if not line.strip():
                         continue
-                    lines.append(line)
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        logger.debug("zxc_ignored_non_json_line tmdb=%s", request.tmdb_id)
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+
                     elapsed_ms = round((time.perf_counter() - request_started) * 1000)
-                    if not first_result_logged:
-                        try:
-                            event = json.loads(line)
-                            event_type = str(event.get("type", event.get("event", ""))).lower()
-                            if event_type in {"result", "source", "resolver"}:
-                                first_result_logged = True
+                    event_type = str(event.get("type", event.get("event", ""))).lower()
+                    if event_type in {"result", "source", "resolver"}:
+                        if not first_result_logged:
+                            first_result_logged = True
+                            logger.info(
+                                "zxc_first_resolver_event media=%s tmdb=%s elapsed_ms=%s",
+                                request.media_type, request.tmdb_id, elapsed_ms,
+                            )
+                        normalized = normalize_events(request, [event])
+                        for resolver in normalized.get("results", []):
+                            sequence += 1
+                            if _is_source_event(line) and not first_source_logged:
+                                first_source_logged = True
+                                first_source_at = time.perf_counter()
                                 logger.info(
-                                    "zxc_first_resolver_event media=%s tmdb=%s elapsed_ms=%s",
+                                    "zxc_first_successful_source_event media=%s tmdb=%s elapsed_ms=%s",
                                     request.media_type, request.tmdb_id, elapsed_ms,
                                 )
-                        except (json.JSONDecodeError, AttributeError, TypeError):
-                            pass
-                    if not first_source_logged and _is_source_event(line):
-                        first_source_logged = True
-                        first_source_at = time.perf_counter()
-                        logger.info(
-                            "zxc_first_successful_source_event media=%s tmdb=%s elapsed_ms=%s",
-                            request.media_type, request.tmdb_id, elapsed_ms,
-                        )
-        events = parse_ndjson("\n".join(lines))
+                            yield {
+                                "type": "resolver_result",
+                                "provider": "zxc",
+                                "sequence": sequence,
+                                "result": resolver,
+                                "raw_event": event,
+                            }
+                    elif event_type == "subtitles":
+                        normalized = normalize_events(request, [event])
+                        tracks = normalized.get("global_subtitles", [])
+                        if tracks:
+                            yield {
+                                "type": "subtitle_update",
+                                "provider": "zxc",
+                                "tracks": tracks,
+                                "raw_event": event,
+                            }
+                    elif event_type == "done":
+                        yield {
+                            "type": "upstream_complete",
+                            "provider": "zxc",
+                            "raw_event": event,
+                        }
     except httpx.HTTPError as exc:
         elapsed_ms = round((time.perf_counter() - request_started) * 1000)
         detail = repr(exc) or "<no exception message>"
@@ -156,15 +188,33 @@ async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise RuntimeError(f"ZXC returned invalid NDJSON: {exc}") from exc
 
-    output = normalize_events(request, events)
+
+async def fetch_zxc_sources(request: SourceRequest) -> dict[str, Any]:
+    """Backward-compatible aggregate adapter used by the existing HTTP API."""
+    started = time.perf_counter()
+    raw_events = []
+    first_source_at = None
+    grace_seconds = min(
+        5.0,
+        max(0.25, float(os.getenv("ZXC_POST_FIRST_SOURCE_GRACE_SECONDS", "1.5"))),
+    )
+
+    async for item in iter_zxc_events(request, stop_after_first_source_grace=True):
+        raw_event = item.get("raw_event")
+        if isinstance(raw_event, dict):
+            raw_events.append(raw_event)
+        if item.get("type") == "resolver_result" and item.get("result", {}).get("success") and first_source_at is None:
+            first_source_at = time.perf_counter()
+
+    output = normalize_events(request, raw_events)
     output["upstream"] = "zxc"
-    output["upstream_event_count"] = len(events)
+    output["upstream_event_count"] = len(raw_events)
     logger.info(
         "zxc_race_finished media=%s tmdb=%s elapsed_ms=%s events=%s first_source_seen=%s",
         request.media_type,
         request.tmdb_id,
-        round((time.perf_counter() - request_started) * 1000),
-        len(events),
-        first_source_logged,
+        round((time.perf_counter() - started) * 1000),
+        len(raw_events),
+        first_source_at is not None,
     )
     return output
