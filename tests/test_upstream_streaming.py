@@ -1,0 +1,92 @@
+import asyncio
+import json
+
+from app.schemas import SourceRequest
+from app.upstream_streaming import (
+    _iter_sse_events,
+    _normalize_vyla_result,
+    _normalize_x8rr_result,
+)
+
+
+class FakeSseResponse:
+    def __init__(self, lines):
+        self.lines = lines
+
+    async def aiter_lines(self):
+        for line in self.lines:
+            yield line
+
+
+def test_sse_parser_collects_complete_data_frames():
+    async def run():
+        response = FakeSseResponse([
+            ": keep-alive",
+            "event: resolver_result",
+            'data: {"result":{"id":"r1","success":true}}',
+            "",
+            'data: {"type":"complete","total":1}',
+            "",
+        ])
+        events = [event async for event in _iter_sse_events(response)]
+        assert events[0]["type"] == "resolver_result"
+        assert events[0]["result"]["id"] == "r1"
+        assert events[1]["type"] == "complete"
+
+    asyncio.run(run())
+
+
+def test_vyla_resolver_is_normalized_individually():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "source": "resolver-one",
+        "label": "Vyla Resolver One",
+        "success": True,
+        "streams": [{
+            "url": "https://media.example/one.m3u8",
+            "quality": "1080p",
+            "language": "English",
+            "type": "hls",
+            "headers": {"Referer": "https://provider.example/"},
+        }],
+    }
+
+    normalized = _normalize_vyla_result(request, result)
+
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "vyla-resolver-one"
+    assert normalized[0]["variants"][0]["url"] == "https://media.example/one.m3u8"
+    assert normalized[0]["variants"][0]["quality"] == "1080p"
+
+
+def test_x8rr_resolver_streams_are_normalized_individually():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "resolverId": "hexa",
+        "label": "Hexa Alpha",
+        "streams": [{
+            "url": "https://media.example/hexa.m3u8",
+            "provider": "hexa",
+            "providerName": "Hexa Alpha",
+            "quality": "2160p",
+        }],
+    }
+
+    normalized = _normalize_x8rr_result(request, result)
+
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "movies-x8rr-hexa"
+    assert normalized[0]["variants"][0]["url"] == "https://media.example/hexa.m3u8"
+    assert normalized[0]["variants"][0]["quality"] == "2160p"
+
+
+def test_x8rr_already_normalized_result_is_not_wrapped_again():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "id": "movies-x8rr-hexa",
+        "resolve_engine": "movies-x8rr",
+        "success": True,
+        "variants": [{"url": "https://media.example/one.m3u8"}],
+    }
+
+    assert _normalize_x8rr_result(request, result) == [result]
