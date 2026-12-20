@@ -24,9 +24,12 @@ router = APIRouter()
 
 async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
     await websocket.accept()
-    queue: asyncio.Queue[dict] = asyncio.Queue()
+    queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100)
     providers = ("zxc", "movies-x8rr", "vidstuck", "vyla-sdk")
-    provider_deadline = float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS") or "40")
+    try:
+        provider_deadline = float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS") or "40")
+    except ValueError:
+        provider_deadline = 0
     if provider_deadline <= 0:
         await websocket.send_json({
             "type": "stream_error",
@@ -151,7 +154,11 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
     provider_errors = []
     try:
         while len(completed) < len(providers):
-            message = await queue.get()
+            try:
+                message = await asyncio.wait_for(queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                await websocket.send_json({"type": "heartbeat"})
+                continue
             message_type = message.get("type")
             if message_type == "provider_complete":
                 completed.add(message["provider"])
