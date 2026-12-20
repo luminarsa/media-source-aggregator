@@ -137,11 +137,27 @@ The socket sends JSON messages with these event types:
 - `complete`: all providers finished, with total resolver/variant counts and errors.
 - `stream_error`: an unexpected stream-level error.
 
-ZXC is consumed incrementally inside MSA. X8RR, VidStuck and Vyla currently
-forward their normalized catalogue as soon as each provider request completes;
-their own resolver-by-resolver SSE integrations can be connected in a later
-incremental step. A ZXC failure or empty result does not prevent those providers
+ZXC is consumed incrementally inside MSA. MSA also opens the standalone
+X8RR and Vyla SSE endpoints and converts each upstream resolver event into the
+same normalized MSA resolver shape before forwarding it over the player WebSocket.
+The X8RR and Vyla connections run concurrently with ZXC and VidStuck; MSA does
+not wait for either upstream catalogue to finish before forwarding earlier
+resolver results. VidStuck remains on its existing aggregate HTTP integration
+for now. A failure or empty result from one provider does not prevent the others
 from contributing results.
+
+The upstream connections use the following additive SSE routes:
+
+- X8RR movie: `/api/stream/movie/{tmdb_id}/events`
+- X8RR TV episode: `/api/stream/tv/{tmdb_id}/{season}/{episode}/events`
+- Vyla movie: `/api/v1/streams/movie/{tmdb_id}/events`
+- Vyla TV episode: `/api/v1/streams/tv/{tmdb_id}/{season}/{episode}/events`
+
+MSA uses the existing `MOVIES_X8RR_BASE_URL`, `VYLA_BASE_URL`, and
+`VYLA_API_KEY` settings. The public HTTP catalogue endpoints and both
+upstream services' existing aggregate HTTP endpoints remain available as
+backward-compatible fallbacks; this WebSocket implementation does not replace
+or remove them.
 
 The existing HTTP movie and TV endpoints, their cache behavior, and their JSON
 response structure are unchanged. The WebSocket endpoints are an additional
