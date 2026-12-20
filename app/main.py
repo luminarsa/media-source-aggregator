@@ -13,6 +13,7 @@ from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
 from app.x8rr_client import fetch_x8rr_sources
+from app.vidstuck_client import fetch_vidstuck_sources
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -182,15 +183,19 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
 
     # Run both upstreams at the same time. A slow/unresponsive service is
     # isolated at the deadline and cannot hold the whole catalogue open.
+    # Existing ZXC and X8RR integrations remain independent and unchanged.
+    # ZXCStream.com uses VidStuck as its main-server resolver, so this is one
+    # VidStuck integration rather than a duplicate request to the same backend.
     outcomes = await asyncio.gather(
         bounded_fetch("zxc", fetch_zxc_sources),
         bounded_fetch("movies-x8rr", fetch_x8rr_sources),
+        bounded_fetch("vidstuck", fetch_vidstuck_sources),
         return_exceptions=True,
     )
     catalogues = []
     errors = []
     provider_status = []
-    for name, outcome in zip(("zxc", "movies-x8rr"), outcomes):
+    for name, outcome in zip(("zxc", "movies-x8rr", "vidstuck"), outcomes):
         if isinstance(outcome, Exception):
             error = str(outcome)[:500]
             errors.append(f"{name}: {error}")
