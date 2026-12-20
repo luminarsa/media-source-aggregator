@@ -115,3 +115,63 @@ The aggregator calls the standalone Vyla SDK API wrapper over HTTP. Movie reques
 Set `VYLA_BASE_URL` to the deployed Vyla API wrapper URL. If Vyla's `API_KEY` environment variable is enabled, set the matching value as the MSA `VYLA_API_KEY` Render secret. Do not commit the key. Candidate request headers are exposed in each normalized variant's `metadata.request_headers`; the player must apply them when loading a candidate. Subtitle language hints such as `subtitleLanguages` are retained as metadata but are not represented as playable subtitle tracks unless Vyla supplies actual subtitle track URLs.
 
 The public MSA movie and TV endpoints and their existing response structure remain unchanged. Vyla runs concurrently with the existing external providers and is represented in the existing `results` array.
+
+## Player-facing WebSocket source streaming
+
+The MSA now exposes additive WebSocket endpoints. The external ZXC scraper is
+not modified: the internal `app.zxc_client` adapter reads its existing NDJSON
+race response and forwards each normalized resolver result to the MSA WebSocket
+as soon as it arrives.
+
+- Movie: `/api/sources/movie/{tmdb_id}/events`
+- TV episode: `/api/sources/tv/{tmdb_id}/{season}/{episode}/events`
+
+The socket sends JSON messages with these event types:
+
+- `request_started`: request coordinates and participating providers.
+- `resolver_result`: one normalized resolver result, with provider and sequence.
+- `subtitle_update`: subtitle tracks received independently of video results.
+- `provider_summary`: provider-level totals where the adapter supplies them.
+- `provider_error`: an individual provider failed or timed out; other providers continue.
+- `provider_complete`: one provider has finished.
+- `complete`: all providers finished, with total resolver/variant counts and errors.
+- `stream_error`: an unexpected stream-level error.
+
+ZXC is consumed incrementally inside MSA. X8RR, VidStuck and Vyla currently
+forward their normalized catalogue as soon as each provider request completes;
+their own resolver-by-resolver SSE integrations can be connected in a later
+incremental step. A ZXC failure or empty result does not prevent those providers
+from contributing results.
+
+The existing HTTP movie and TV endpoints, their cache behavior, and their JSON
+response structure are unchanged. The WebSocket endpoints are an additional
+interface and do not replace the HTTP fallback.
+
+Browser example:
+
+```javascript
+const socket = new WebSocket(
+  "wss://YOUR-MSA-HOST/api/sources/movie/155/events"
+);
+
+socket.onmessage = (message) => {
+  const event = JSON.parse(message.data);
+
+  if (event.type === "resolver_result") {
+    console.log("New source:", event.provider, event.result);
+    // Add this resolver to the player's source list immediately.
+  }
+
+  if (event.type === "subtitle_update") {
+    // Merge newly received subtitle tracks into the source catalogue.
+  }
+
+  if (event.type === "complete") {
+    console.log("Source search finished:", event);
+  }
+};
+```
+
+For TV, use the TV episode route with TMDB ID, season and episode. The socket
+uses the same provider timeout setting as the HTTP aggregation flow:
+`SOURCE_PROVIDER_TIMEOUT_SECONDS`.
