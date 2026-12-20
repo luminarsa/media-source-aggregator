@@ -177,6 +177,7 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
     }
     timeout = httpx.Timeout(connect=connect_timeout, read=None, write=15, pool=15)
     sequence = 0
+    variant_count = 0
     started = False
 
     logger.info(
@@ -217,6 +218,7 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                     )
                     for result in results:
                         sequence += 1
+                        variant_count += len(result.get("variants") or [])
                         yield {
                             "type": "resolver_result",
                             "provider": provider,
@@ -244,10 +246,7 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                         "provider": provider,
                         "upstream_summary": event,
                         "resolver_count": sequence,
-                        "variant_count": sum(
-                            len(item.get("variants") or [])
-                            for item in []
-                        ),
+                        "variant_count": variant_count,
                     }
                     break
 
