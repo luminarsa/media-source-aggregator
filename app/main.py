@@ -15,6 +15,7 @@ from app.zxc_client import fetch_zxc_sources
 from app.x8rr_client import fetch_x8rr_sources
 from app.vidstuck_client import fetch_vidstuck_sources
 from app.vyla_client import fetch_vyla_sources
+from app.streaming import router as streaming_router
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -24,6 +25,7 @@ app = FastAPI(
     description="TMDB-based multi-resolver source aggregation API.",
     version="0.4.0",
 )
+app.include_router(streaming_router)
 
 # The standalone player is hosted on a different Render origin. Allow its
 # browser GET requests to the catalogue API; origins can be restricted in
