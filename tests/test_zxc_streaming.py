@@ -1,6 +1,5 @@
+import asyncio
 import json
-
-import pytest
 
 from app.schemas import SourceRequest
 from app.zxc_client import iter_zxc_events
@@ -73,26 +72,28 @@ class FakeClient:
         return self.response
 
 
-@pytest.mark.asyncio
-async def test_zxc_events_are_forwarded_incrementally(monkeypatch):
+def test_zxc_events_are_forwarded_incrementally(monkeypatch):
+    async def run_test():
+        request = SourceRequest(tmdbId="155", mediaType="movie")
+
+        stream = iter_zxc_events(request)
+        first = await anext(stream)
+        assert first["type"] == "resolver_result"
+        assert first["result"]["id"] == "resolver-one"
+        assert first["result"]["variants"][0]["quality"] == "1080p"
+
+        second = await anext(stream)
+        assert second["type"] == "subtitle_update"
+        assert second["tracks"][0]["language_code"] == "en"
+
+        third = await anext(stream)
+        assert third["type"] == "resolver_result"
+        assert third["result"]["id"] == "resolver-two"
+        assert third["result"]["success"] is False
+
+        fourth = await anext(stream)
+        assert fourth["type"] == "upstream_complete"
+        await stream.aclose()
+
     monkeypatch.setattr("app.zxc_client.httpx.AsyncClient", FakeClient)
-    request = SourceRequest(tmdbId="155", mediaType="movie")
-
-    stream = iter_zxc_events(request)
-    first = await anext(stream)
-    assert first["type"] == "resolver_result"
-    assert first["result"]["id"] == "resolver-one"
-    assert first["result"]["variants"][0]["quality"] == "1080p"
-
-    second = await anext(stream)
-    assert second["type"] == "subtitle_update"
-    assert second["tracks"][0]["language_code"] == "en"
-
-    third = await anext(stream)
-    assert third["type"] == "resolver_result"
-    assert third["result"]["id"] == "resolver-two"
-    assert third["result"]["success"] is False
-
-    fourth = await anext(stream)
-    assert fourth["type"] == "upstream_complete"
-    await stream.aclose()
+    asyncio.run(run_test())
