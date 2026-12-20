@@ -43,11 +43,11 @@ FIELDS = {
     "episode": "f1c74b3492a806831f5a729b640d",
     "ts": "7c4e91b2d8f5360343ae671285f306",
     "token": "e2a76d4c91b343843506d9c523b8406",
-    "title": "9f3b72d1c6e853402b9e43c6583f20",
-    "year": "b6d28f41a94c70e34a926b310",
-    "date": "a4d82f1eb79af246c8154e720",
-    "latest": "59df6034341a6e9d33435c728f410",
-    "imdb": "6d2f91a534ea6334d1f82e3745c10",
+    "title": "9f3b72d1c6e8534032b9e43c6583f20",
+    "year": "b6d28f41a94c370e3c34a926b310",
+    "date": "a4d82f61eb7d93af246c8154e720",
+    "latest": "59ad2f86034341a6e9d33435c728f410",
+    "imdb": "6d2f91ac534e7ba6334d1f82e3745c10",
 }
 # Keep the number of upstream calls comfortably below VidStuck's observed limit.
 _request_gate = asyncio.Semaphore(3)
@@ -247,12 +247,12 @@ async def fetch_vidstuck_sources(request: SourceRequest) -> dict[str, Any]:
     events: list[dict[str, Any]] = []
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            # Sequential server resolution avoids bursting the provider's per-user limit.
-            for server in servers:
+            # Resolve a small, fixed set concurrently; the semaphore limits bursts.
+            async def resolve_server(server: str) -> dict[str, Any]:
                 try:
                     payload = await _server_links(client, request, server)
                     links = (payload or {}).get("links") or []
-                    events.append({
+                    return {
                         "type": "result",
                         "result": {
                             "id": f"vidstuck-{server}",
@@ -265,13 +265,13 @@ async def fetch_vidstuck_sources(request: SourceRequest) -> dict[str, Any]:
                             "dubs": (payload or {}).get("dubs") or [],
                             "metadata": {"provider": "vidstuck", "server": server},
                         },
-                    })
+                    }
                 except Exception as exc:
                     logger.warning(
                         "vidstuck_server_failed server=%s media=%s tmdb=%s error=%s",
                         server, request.media_type, request.tmdb_id, exc,
                     )
-                    events.append({
+                    return {
                         "type": "result",
                         "result": {
                             "id": f"vidstuck-{server}",
@@ -283,7 +283,8 @@ async def fetch_vidstuck_sources(request: SourceRequest) -> dict[str, Any]:
                             "error": str(exc)[:300],
                             "links": [],
                         },
-                    })
+                    }
+            events.extend(await asyncio.gather(*(resolve_server(server) for server in servers)))
     except httpx.HTTPError as exc:
         raise RuntimeError(f"VidStuck request failed: {exc}") from exc
 
