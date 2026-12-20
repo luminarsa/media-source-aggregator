@@ -223,6 +223,7 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
                 "variant_count": sum(
                     len(item.get("variants") or []) for item in provider_results
                 ),
+                "upstream_summary": outcome.get("upstream_summary"),
             })
 
     if not catalogues:
