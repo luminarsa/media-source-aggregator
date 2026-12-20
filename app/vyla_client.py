@@ -164,9 +164,15 @@ async def fetch_vyla_sources(request: SourceRequest) -> dict[str, Any]:
         path = f"/api/v1/streams/movie/{quote(request.tmdb_id, safe='')}"
 
     endpoint = base_url + path
+    # Environment values take precedence. Defaults apply only when a variable
+    # is unset or blank; do not silently clamp a configured timeout.
+    connect_timeout = float(os.getenv("VYLA_CONNECT_TIMEOUT_SECONDS") or "8")
+    read_timeout = float(os.getenv("VYLA_TIMEOUT_SECONDS") or "45")
+    if connect_timeout <= 0 or read_timeout <= 0:
+        raise ValueError("Vyla timeout environment values must be greater than zero.")
     timeout = httpx.Timeout(
-        connect=float(os.getenv("VYLA_CONNECT_TIMEOUT_SECONDS", "8")),
-        read=min(60.0, max(8.0, float(os.getenv("VYLA_TIMEOUT_SECONDS", "45")))),
+        connect=connect_timeout,
+        read=read_timeout,
         write=15,
         pool=15,
     )
