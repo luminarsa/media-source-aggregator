@@ -211,6 +211,23 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                     raw_result = event.get("result")
                     if raw_result is None:
                         raw_result = event.get("data")
+
+                    # X8RR's SSE contract places resolver metadata and streams
+                    # directly on the event (resolverId, resolverName, streams).
+                    # This is also the shape used for cache-hit events; unlike
+                    # Vyla, it does not wrap the resolver in a "result" field.
+                    if (
+                        provider == "movies-x8rr"
+                        and raw_result is None
+                        and isinstance(event.get("streams"), list)
+                    ):
+                        raw_result = {
+                            "resolverId": event.get("resolverId"),
+                            "label": event.get("resolverName") or event.get("resolverId"),
+                            "streams": event.get("streams"),
+                            "cached": event.get("cached", False),
+                        }
+
                     results = (
                         _normalize_x8rr_result(request, raw_result)
                         if provider == "movies-x8rr"
