@@ -15,6 +15,10 @@ Environment variables:
 
 - `MOVIES_X8RR_BASE_URL`: base URL of the standalone x8rr service (defaults to `https://movies-x8rr.onrender.com`)
 - `MOVIES_X8RR_TIMEOUT_SECONDS`: x8rr HTTP read timeout (defaults to 40 seconds)
+- `VYLA_BASE_URL`: standalone Vyla SDK API wrapper (defaults to `https://lumina-source-3.onrender.com`)
+- `VYLA_API_KEY`: optional API key matching the Vyla Render service's `API_KEY` setting; configure as a Render secret
+- `VYLA_CONNECT_TIMEOUT_SECONDS`: Vyla connection timeout (defaults to 8 seconds)
+- `VYLA_TIMEOUT_SECONDS`: Vyla response timeout (defaults to 45 seconds)
 - `ZXC_RACE_URL`: race endpoint (defaults to `https://zxcstream-mirror.ai.studio/api/goat/race`)
 - `ZXC_BASE_URL`: ZXC origin for relative proxy paths (defaults to `https://zxcstream-mirror.ai.studio`)
 - `ZXC_COOKIE`: optional server-side cookie; configure only as a Render secret and never commit it.
@@ -102,3 +106,12 @@ The service logs cache hits, stale hits, coalesced requests, and full resolution
 The aggregator calls the standalone [movies-x8rr service](https://github.com/luminarsa/movies-x8rr) over HTTP. Movie requests use `/api/stream/movie/{tmdbId}` and TV episode requests use `/api/stream/tv/{tmdbId}/{season}/{episode}`. The service returns a `streams` array; the aggregator groups those streams by provider and normalizes them into the existing `results` / `variants` response structure. Stream URLs, provider attribution, request headers, language, quality, subtitles, and audio-track metadata are retained where supplied. x8rr and ZXC run concurrently, and failure of either upstream does not prevent results from the other being returned.
 
 Set `MOVIES_X8RR_BASE_URL` in Render if the x8rr service is hosted at a different URL. The public aggregator endpoints and JSON response shape remain unchanged.
+
+
+## External Vyla SDK integration
+
+The aggregator calls the standalone Vyla SDK API wrapper over HTTP. Movie requests use `/api/v1/streams/movie/{tmdbId}`; TV episode requests use `/api/v1/streams/tv/{tmdbId}/{season}/{episode}`. Vyla's bulk response is converted into one MSA resolver entry per Vyla source, preserving each candidate URL, quality, media type, language, multi-audio languages, audio tracks, subtitle metadata, source labels, and candidate-specific request headers. Vyla source failures remain visible as failed resolver entries. A Vyla outage does not prevent ZXC, X8RR, or VidStuck results from being returned.
+
+Set `VYLA_BASE_URL` to the deployed Vyla API wrapper URL. If Vyla's `API_KEY` environment variable is enabled, set the matching value as the MSA `VYLA_API_KEY` Render secret. Do not commit the key. Candidate request headers are exposed in each normalized variant's `metadata.request_headers`; the player must apply them when loading a candidate. Subtitle language hints such as `subtitleLanguages` are retained as metadata but are not represented as playable subtitle tracks unless Vyla supplies actual subtitle track URLs.
+
+The public MSA movie and TV endpoints and their existing response structure remain unchanged. Vyla runs concurrently with the existing external providers and is represented in the existing `results` array.
