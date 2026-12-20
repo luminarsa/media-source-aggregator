@@ -22,4 +22,4 @@ jobs:
       - name: Run tests
         env:
           PYTHONPATH: .
-        run: pytest -q
+        run: python -m pytest -q
