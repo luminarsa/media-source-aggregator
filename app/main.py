@@ -170,9 +170,11 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     # This is deliberately longer than either provider's HTTP read timeout.
     # The upstream clients need time to connect, receive their response, and
     # normalize it before the aggregator's safety deadline is reached.
-    provider_deadline = max(
-        10.0, min(60.0, float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS", "40")))
-    )
+    # Use the configured deadline as-is. The default is only for an unset or
+    # blank environment variable; a configured value must not be capped.
+    provider_deadline = float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS") or "40")
+    if provider_deadline <= 0:
+        raise ValueError("SOURCE_PROVIDER_TIMEOUT_SECONDS must be greater than zero.")
 
     async def bounded_fetch(name, fetcher):
         try:
