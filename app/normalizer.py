@@ -3,7 +3,6 @@ from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from app.schemas import SourceRequest
-from app.proxy import build_proxy_url
 
 
 def _first(*values: Any) -> Any:
@@ -50,7 +49,7 @@ def describe_url(
     if not original:
         return {
             "original_url": original, "proxy_url": None,
-            "resolver_proxy_url": None, "msa_proxy_url": None,
+            "resolver_proxy_url": None,
             "upstream_url": None, "requires_proxy": False,
             "playback_candidates": [], "url_kind": "missing",
         }
@@ -99,26 +98,18 @@ def describe_url(
         candidates.append({"url": absolute, "kind": "proxy"})
     if resolver_proxy:
         candidates.append({"url": resolver_proxy, "kind": "resolver_proxy"})
-    msa_proxy = build_proxy_url(direct_url or raw, headers)
-    if msa_proxy:
-        candidates.append({"url": msa_proxy, "kind": "msa_proxy"})
-
     unique, seen = [], set()
     for item in candidates:
         if item["url"] not in seen:
             seen.add(item["url"])
             unique.append(item)
 
-    # proxy_url is the common compatibility field. Keep the source-specific
-    # and MSA-generated URLs separately so clients can choose the right fallback.
-    proxy_url = resolver_proxy or (
-        absolute if is_zxc_proxy else msa_proxy
-    )
+    # Only resolver-owned proxy URLs are eligible. MSA never relays media.
+    proxy_url = resolver_proxy or (absolute if is_zxc_proxy else None)
     return {
         "original_url": original,
         "proxy_url": proxy_url,
         "resolver_proxy_url": resolver_proxy or (absolute if is_zxc_proxy else None),
-        "msa_proxy_url": msa_proxy,
         "upstream_url": upstream,
         "requires_proxy": requires_proxy,
         "playback_candidates": unique,
@@ -256,7 +247,6 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
         "url_details": url_details,
         "proxy_url": url_details.get("proxy_url"),
         "resolver_proxy_url": url_details.get("resolver_proxy_url"),
-        "msa_proxy_url": url_details.get("msa_proxy_url"),
         "requires_proxy": url_details.get("requires_proxy", False),
         "quality": _first(
             infer_quality(
