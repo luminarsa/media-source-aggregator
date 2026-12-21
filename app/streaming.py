@@ -13,7 +13,6 @@ from typing import Awaitable, Callable
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.schemas import SourceRequest
-from app.vidstuck_client import fetch_vidstuck_sources
 from app.upstream_streaming import iter_provider_resolver_events
 from app.zxc_client import iter_zxc_events
 
@@ -24,7 +23,7 @@ router = APIRouter()
 async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
     await websocket.accept()
     queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=100)
-    providers = ("zxc", "movies-x8rr", "vidstuck", "vyla-sdk")
+    providers = ("zxc", "movies-x8rr", "vyla-sdk")
     try:
         provider_deadline = float(os.getenv("SOURCE_PROVIDER_TIMEOUT_SECONDS") or "40")
     except ValueError:
@@ -157,60 +156,9 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
                 "resolver_count": count,
             })
 
-    async def produce_catalogue(
-        provider: str,
-        fetcher: Callable[[SourceRequest], Awaitable[dict]],
-    ) -> None:
-        try:
-            catalogue = await asyncio.wait_for(
-                fetcher(request),
-                timeout=provider_deadline,
-            )
-            results = catalogue.get("results") or []
-            for sequence, result in enumerate(results, start=1):
-                await queue.put({
-                    "type": "resolver_result",
-                    "provider": provider,
-                    "sequence": sequence,
-                    "result": result,
-                })
-            tracks = catalogue.get("global_subtitles") or catalogue.get("subtitles") or []
-            if tracks:
-                await queue.put({
-                    "type": "subtitle_update",
-                    "provider": provider,
-                    "tracks": tracks,
-                })
-            await queue.put({
-                "type": "provider_summary",
-                "provider": provider,
-                "upstream_summary": catalogue.get("upstream_summary"),
-                "resolver_count": len(results),
-                "variant_count": catalogue.get("total_variants", 0),
-            })
-        except asyncio.TimeoutError:
-            await queue.put({
-                "type": "provider_error",
-                "provider": provider,
-                "error": f"{provider} exceeded the {provider_deadline:g}s MSA provider deadline.",
-            })
-        except Exception as exc:
-            logger.warning(
-                "websocket_provider_failed provider=%s media=%s tmdb=%s error=%s",
-                provider, request.media_type, request.tmdb_id, exc,
-            )
-            await queue.put({
-                "type": "provider_error",
-                "provider": provider,
-                "error": str(exc)[:500],
-            })
-        finally:
-            await queue.put({"type": "provider_complete", "provider": provider})
-
     tasks = [
         asyncio.create_task(produce_zxc()),
         asyncio.create_task(produce_incremental("movies-x8rr")),
-        asyncio.create_task(produce_catalogue("vidstuck", fetch_vidstuck_sources)),
         asyncio.create_task(produce_incremental("vyla-sdk")),
     ]
 
