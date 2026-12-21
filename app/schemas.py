@@ -56,6 +56,11 @@ class SubtitleTrack(BaseModel):
 
 class Variant(BaseModel):
     url: str | None = None
+    proxy_url: str | None = None
+    resolver_proxy_url: str | None = None
+    requires_proxy: bool = False
+    request_headers: dict[str, Any] = Field(default_factory=dict)
+    url_details: dict[str, Any] = Field(default_factory=dict)
     quality: str | None = None
     type: str | None = None
     language: str | None = None

@@ -88,6 +88,29 @@ def test_vyla_sources_are_grouped_as_individual_msa_resolvers():
     assert hindi["has_subtitles"] is False
 
 
+
+def test_vyla_resolver_proxy_metadata_is_forwarded_to_msa():
+    proxy = "https://vyla.example/api/v1/proxy?url=https%3A%2F%2Fcdn.example%2Fvideo.m3u8"
+    events = streams_to_events([{
+        "source": "4khdhub",
+        "label": "4KHDHub",
+        "success": True,
+        "streams": [{
+            "url": "https://cdn.example/video.m3u8",
+            "proxy_url": proxy,
+            "proxy_required": True,
+            "headers": {"Referer": "https://4khdhub.example/"},
+        }],
+    }])
+    link = events[0]["result"]["links"][0]
+    assert link["proxy_url"] == proxy
+    assert link["resolver_proxy_url"] == proxy
+    assert link["requires_proxy"] is True
+    output = normalize_events(SourceRequest(tmdbId="155", mediaType="movie"), events)
+    variant = output["results"][0]["variants"][0]
+    assert variant["resolver_proxy_url"] == proxy
+    assert variant["requires_proxy"] is True
+
 def test_vyla_does_not_drop_candidates_with_empty_headers_or_intermediate_urls():
     events = streams_to_events([{
         "source": "4khdhub",
