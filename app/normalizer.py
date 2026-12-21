@@ -87,7 +87,9 @@ def _is_provider_proxy_url(value: Any) -> bool:
             return False
         host = (parsed.hostname or "").lower()
         # These are Lumina-owned resolver proxy hosts, never provider endpoints.
-        if host in {"lumina-source-3.onrender.com", "movies-x8rr-d4zn.onrender.com"}:
+        if host in {"lumina-source-3.onrender.com", "movies-x8rr-d4zn.onrender.com"} or any(
+            token in host for token in ("lumina", "vyla", "x8rr")
+        ):
             return False
         return any(part.lower() == "proxy" for part in parsed.path.split("/") if part)
     except ValueError:
