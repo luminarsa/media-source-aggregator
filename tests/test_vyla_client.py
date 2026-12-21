@@ -89,27 +89,66 @@ def test_vyla_sources_are_grouped_as_individual_msa_resolvers():
 
 
 
-def test_vyla_resolver_proxy_metadata_is_forwarded_to_msa():
-    proxy = "https://vyla.example/api/v1/proxy?url=https%3A%2F%2Fcdn.example%2Fvideo.m3u8"
+def test_vyla_provider_proxy_metadata_is_forwarded_without_becoming_a_resolver_proxy():
+    proxy = "https://vidlink.example/api/proxy?token=source-token"
+    direct = "https://cdn.example/video.m3u8"
     events = streams_to_events([{
-        "source": "4khdhub",
-        "label": "4KHDHub",
+        "source": "vidlink",
+        "label": "VidLink",
         "success": True,
         "streams": [{
-            "url": "https://cdn.example/video.m3u8",
+            "url": direct,
             "proxy_url": proxy,
             "proxy_required": True,
-            "headers": {"Referer": "https://4khdhub.example/"},
+            "headers": {"Referer": "https://vidlink.example/"},
         }],
     }])
     link = events[0]["result"]["links"][0]
+    assert link["url"] == direct
     assert link["proxy_url"] == proxy
-    assert link["resolver_proxy_url"] == proxy
+    assert link["provider_proxy_url"] == proxy
+    assert "resolver_proxy_url" not in link
     assert link["requires_proxy"] is True
     output = normalize_events(SourceRequest(tmdbId="155", mediaType="movie"), events)
     variant = output["results"][0]["variants"][0]
-    assert variant["resolver_proxy_url"] == proxy
-    assert variant["requires_proxy"] is True
+    assert variant["url"] == direct
+    assert variant["proxy_url"] == proxy
+    assert variant["provider_proxy_url"] == proxy
+    assert variant["resolver_proxy_url"] is None
+    assert variant["url_details"]["playback_candidates"] == [
+        {"url": direct, "kind": "direct"},
+        {"url": proxy, "kind": "provider_proxy"},
+    ]
+
+
+def test_vyla_does_not_invent_proxy_when_source_only_returns_direct_url_and_headers():
+    direct = "https://cdn.example/video.mp4"
+    events = streams_to_events([{
+        "source": "fusionmovies",
+        "label": "FusionMovies",
+        "success": True,
+        "streams": [{
+            "url": direct,
+            "headers": {
+                "Referer": "https://fusionmovies.example/",
+                "Origin": "https://fusionmovies.example",
+            },
+        }],
+    }])
+    link = events[0]["result"]["links"][0]
+    assert link["url"] == direct
+    assert "proxy_url" not in link
+    assert "provider_proxy_url" not in link
+    assert "resolver_proxy_url" not in link
+    output = normalize_events(SourceRequest(tmdbId="155", mediaType="movie"), events)
+    variant = output["results"][0]["variants"][0]
+    assert variant["url"] == direct
+    assert variant["proxy_url"] is None
+    assert variant["provider_proxy_url"] is None
+    assert variant["resolver_proxy_url"] is None
+    assert variant["url_details"]["playback_candidates"] == [
+        {"url": direct, "kind": "direct"}
+    ]
 
 def test_vyla_does_not_drop_candidates_with_empty_headers_or_intermediate_urls():
     events = streams_to_events([{
