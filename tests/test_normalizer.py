@@ -21,7 +21,7 @@ def test_normalizer_preserves_resolver_and_nested_variants():
     request = SourceRequest(tmdbId="128", mediaType="movie")
     events = [
         {"type": "result", "result": {"id": "nx-vega", "resolveEngine": "engine-a",
-         "success": True, "links": [{"quality": "1080p", "lang": "en"}, {"quality": "720p", "lang": "en"}]}},
+         "success": True, "links": [{"url": "https://cdn.example/one.m3u8", "quality": "1080p", "lang": "en"}, {"url": "https://cdn.example/two.m3u8", "quality": "720p", "lang": "en"}]}},
         {"type": "result", "result": {"id": "nx-orion", "resolveEngine": "engine-b",
          "success": False, "error": "not found"}},
         {"type": "done", "total": 2}
