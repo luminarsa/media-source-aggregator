@@ -170,13 +170,13 @@ def describe_url(
     # Preserve ZXC's own wrapper as its first candidate, as before. For
     # ordinary upstream providers, the direct URL is first and a separately
     # supplied provider proxy is retained as an alternate candidate.
-    if is_zxc_wrapper and proxy_url:
+    if proxy_url and (is_zxc_wrapper or (proxy_required and not provider_proxy)):
         candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
     if direct_url:
         candidates.append({"url": direct_url, "kind": "direct"})
     if provider_proxy and provider_proxy != direct_url:
         candidates.append({"url": provider_proxy, "kind": "provider_proxy"})
-    elif proxy_url and not is_zxc_wrapper and not provider_proxy and proxy_url != direct_url:
+    elif proxy_url and not is_zxc_wrapper and not provider_proxy and not proxy_required and proxy_url != direct_url:
         candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
     elif url_is_provider_proxy and absolute:
         candidates.append({"url": absolute, "kind": "provider_proxy"})
