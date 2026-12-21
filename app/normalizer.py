@@ -77,6 +77,25 @@ def _is_obvious_non_media_url(url: Any) -> bool:
     return any(path.endswith(marker) for marker in ("/slowdown", "/captcha", "/blocked", "/access-denied"))
 
 
+def _is_provider_proxy_url(value: Any) -> bool:
+    """Return True for a source/provider proxy endpoint, not a Lumina relay."""
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"}:
+            return False
+        host = (parsed.hostname or "").lower()
+        # These are Lumina-owned resolver proxy hosts, never provider endpoints.
+        if host in {"lumina-source-3.onrender.com", "movies-x8rr-d4zn.onrender.com"} or any(
+            token in host for token in ("lumina", "vyla", "x8rr")
+        ):
+            return False
+        return any(part.lower() == "proxy" for part in parsed.path.split("/") if part)
+    except ValueError:
+        return False
+
+
 def describe_url(
     value: Any,
     headers: dict[str, Any] | None = None,
@@ -126,6 +145,24 @@ def describe_url(
             explicit_proxy = urljoin(base, explicit_proxy)
         if not _http_url(explicit_proxy):
             explicit_proxy = None
+
+    # A provider-owned proxy endpoint is already the final playback URL.
+    # Never replace it with (or wrap it in) a Lumina resolver proxy.
+    provider_proxy = (
+        absolute if absolute and not is_zxc_wrapper and _is_provider_proxy_url(absolute)
+        else (explicit_proxy if explicit_proxy and _is_provider_proxy_url(explicit_proxy) else None)
+    )
+    if provider_proxy:
+        return {
+            "original_url": original,
+            "proxy_url": None,
+            "resolver_proxy_url": None,
+            "msa_proxy_url": None,
+            "upstream_url": None,
+            "requires_proxy": False,
+            "playback_candidates": [{"url": provider_proxy, "kind": "provider_proxy"}],
+            "url_kind": "provider_proxy",
+        }
 
     proxy_url = absolute if is_zxc_wrapper else explicit_proxy
     direct_url = upstream or (absolute if absolute and not is_zxc_wrapper else None)
