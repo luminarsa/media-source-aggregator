@@ -67,6 +67,10 @@ def streams_to_events(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 headers = stream.get("request_headers")
             if not isinstance(headers, dict):
                 headers = {}
+            resolver_proxy_url = (
+                stream.get("resolver_proxy_url") or stream.get("proxy_url")
+                or stream.get("proxyUrl") or stream.get("playback_proxy_url")
+            )
 
             quality = infer_quality(
                 stream.get("quality"),
@@ -99,6 +103,9 @@ def streams_to_events(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ),
                 "subtitles": stream.get("subtitles") or [],
                 "request_headers": headers,
+                **({"resolver_proxy_url": resolver_proxy_url, "proxy_url": resolver_proxy_url}
+                   if isinstance(resolver_proxy_url, str) and resolver_proxy_url.strip() else {}),
+                "requires_proxy": bool(stream.get("requires_proxy") or stream.get("proxy_required")),
                 "source_provider": source_key,
                 "source_provider_name": server,
                 "source_provider_names": [server],
