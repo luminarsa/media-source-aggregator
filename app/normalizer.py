@@ -39,19 +39,27 @@ def _http_url(value: Any) -> bool:
         return False
 
 
-def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Describe a source without ever creating an MSA-hosted media relay URL.
+def describe_url(
+    value: Any,
+    headers: dict[str, Any] | None = None,
+    resolver_proxy_url: Any = None,
+    requires_proxy: bool = False,
+) -> dict[str, Any]:
+    """Describe direct and resolver-owned playback URLs without relaying media.
 
-    Recognized ZXC proxy wrappers are unwrapped to their upstream URL. If the
-    wrapper cannot be safely unwrapped, it is not advertised as playable.
+    MSA may unwrap a recognized ZXC wrapper to expose its direct upstream URL,
+    but it also preserves the original resolver-owned proxy URL as a playback
+    candidate. Proxy URLs are never generated or hosted by MSA.
     """
     original = value if isinstance(value, str) else None
     if not original:
         return {
             "original_url": original,
             "proxy_url": None,
+            "resolver_proxy_url": None,
             "msa_proxy_url": None,
             "upstream_url": None,
+            "requires_proxy": bool(requires_proxy),
             "playback_candidates": [],
             "url_kind": "missing",
         }
@@ -73,16 +81,35 @@ def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str,
         if _http_url(candidate):
             upstream = candidate
 
+    explicit_proxy = resolver_proxy_url if isinstance(resolver_proxy_url, str) else None
+    if explicit_proxy:
+        explicit_proxy = explicit_proxy.strip()
+        if explicit_proxy.startswith("/"):
+            explicit_proxy = urljoin(base, explicit_proxy)
+        if not _http_url(explicit_proxy):
+            explicit_proxy = None
+
+    proxy_url = absolute if is_zxc_wrapper else explicit_proxy
     direct_url = upstream or (absolute if absolute and not is_zxc_wrapper else None)
-    candidates = ([{"url": direct_url, "kind": "direct"}] if direct_url else [])
+    proxy_required = bool(requires_proxy or is_zxc_wrapper)
+    candidates = []
+    if proxy_required and proxy_url:
+        candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
+    if direct_url:
+        candidates.append({"url": direct_url, "kind": "direct"})
+    if not proxy_required and proxy_url:
+        candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
+
     return {
         "original_url": original,
-        # Kept as null for response compatibility. MSA never relays media.
-        "proxy_url": None,
+        "proxy_url": proxy_url,
+        "resolver_proxy_url": proxy_url,
+        # Compatibility field only: MSA never relays or serves media.
         "msa_proxy_url": None,
         "upstream_url": upstream,
+        "requires_proxy": proxy_required,
         "playback_candidates": candidates,
-        "url_kind": "direct" if direct_url else ("unplayable_proxy" if is_zxc_wrapper else "unknown"),
+        "url_kind": "zxc_proxy" if is_zxc_wrapper else ("direct" if direct_url else "unknown"),
     }
 
 
@@ -92,10 +119,18 @@ def _normalize_track(item: Any, *, origin: str | None = None) -> Any:
     track = dict(item)
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     if url is not None:
-        url_details = describe_url(url)
-        track["url"] = url_details.get("upstream_url") or (
-            url if url_details.get("url_kind") != "unplayable_proxy" else None
+        track_headers = item.get("request_headers") or item.get("headers")
+        track_proxy = _first(
+            item.get("resolver_proxy_url"), item.get("proxy_url"),
+            item.get("proxyUrl"), item.get("playback_proxy_url"),
         )
+        url_details = describe_url(
+            url,
+            track_headers if isinstance(track_headers, dict) else None,
+            track_proxy,
+            bool(item.get("requires_proxy") or item.get("proxy_required")),
+        )
+        track["url"] = url_details.get("upstream_url") or url
         track["url_details"] = url_details
     language = _first(
         item.get("language"), item.get("lang"), item.get("languageCode"),
@@ -203,12 +238,28 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     multi_langs = _language_values(item.get("multiLangs"))
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
-    url_details = describe_url(url, request_headers if isinstance(request_headers, dict) else None)
-    playable_url = url_details.get("upstream_url") or (
-        url if url_details.get("url_kind") != "unplayable_proxy" else None
+    resolver_proxy_url = _first(
+        item.get("resolver_proxy_url"), item.get("proxy_url"),
+        item.get("proxyUrl"), item.get("playback_proxy_url"),
+        metadata.get("resolver_proxy_url"), metadata.get("proxy_url"),
     )
+    requires_proxy = bool(
+        item.get("requires_proxy") or item.get("proxy_required")
+        or metadata.get("requires_proxy") or metadata.get("proxy_required")
+    )
+    url_details = describe_url(
+        url,
+        request_headers if isinstance(request_headers, dict) else None,
+        resolver_proxy_url,
+        requires_proxy,
+    )
+    playable_url = url_details.get("upstream_url") or url
     return {
         "url": playable_url,
+        "proxy_url": url_details.get("proxy_url"),
+        "resolver_proxy_url": url_details.get("resolver_proxy_url"),
+        "requires_proxy": url_details.get("requires_proxy", False),
+        "request_headers": request_headers if isinstance(request_headers, dict) else {},
         "url_details": url_details,
         "quality": _first(
             infer_quality(
