@@ -96,7 +96,7 @@ def describe_url(
     if direct_url and _http_url(direct_url):
         candidates.append({"url": direct_url, "kind": "direct"})
     if absolute and _http_url(absolute) and is_zxc_proxy:
-        candidates.append({"url": absolute, "kind": "resolver_proxy"})
+        candidates.append({"url": absolute, "kind": "proxy"})
     if resolver_proxy:
         candidates.append({"url": resolver_proxy, "kind": "resolver_proxy"})
     msa_proxy = build_proxy_url(direct_url or raw, headers)
