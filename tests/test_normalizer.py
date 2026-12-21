@@ -36,17 +36,47 @@ def test_normalizer_preserves_resolver_and_nested_variants():
     assert output["results"][1]["error"] == "not found"
 
 
-def test_zxc_proxy_wrapper_is_unwrapped_without_any_relay_candidate():
+def test_zxc_resolver_proxy_is_preserved_alongside_direct_candidate():
     raw = "/api/stream/proxy?url=https%3A%2F%2Fmb.streamrip.fun%2Fm%2Fopaque%3Ff%3D.m3u8"
     info = describe_url(raw)
     assert info["original_url"] == raw
-    assert info["proxy_url"] is None
+    assert info["proxy_url"] == "https://zxcstream-mirror.ai.studio" + raw
+    assert info["resolver_proxy_url"] == info["proxy_url"]
     assert info["msa_proxy_url"] is None
     assert info["upstream_url"] == "https://mb.streamrip.fun/m/opaque?f=.m3u8"
-    assert info["playback_candidates"] == [{
-        "url": "https://mb.streamrip.fun/m/opaque?f=.m3u8", "kind": "direct"
-    }]
+    assert info["requires_proxy"] is True
+    assert info["playback_candidates"] == [
+        {"url": info["proxy_url"], "kind": "resolver_proxy"},
+        {"url": "https://mb.streamrip.fun/m/opaque?f=.m3u8", "kind": "direct"},
+    ]
 
+
+
+def test_resolver_owned_proxy_url_and_required_flag_are_preserved():
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    events = [{
+        "type": "result",
+        "result": {
+            "id": "x8rr-vidrock",
+            "success": True,
+            "links": [{
+                "url": "https://cdn.example/master.m3u8",
+                "proxy_url": "https://movies-x8rr.example/api/proxy?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8",
+                "requires_proxy": True,
+                "request_headers": {"Referer": "https://vidrock.example/"},
+                "quality": "1080p",
+            }],
+        },
+    }]
+    output = normalize_events(request, events)
+    variant = output["results"][0]["variants"][0]
+    assert variant["url"] == "https://cdn.example/master.m3u8"
+    assert variant["proxy_url"].startswith("https://movies-x8rr.example/api/proxy?")
+    assert variant["resolver_proxy_url"] == variant["proxy_url"]
+    assert variant["requires_proxy"] is True
+    assert variant["request_headers"]["Referer"] == "https://vidrock.example/"
+    assert variant["url_details"]["playback_candidates"][0]["kind"] == "resolver_proxy"
+    assert variant["url_details"]["playback_candidates"][1]["kind"] == "direct"
 
 def test_direct_url_is_not_unwrapped_or_changed():
     raw = "https://cdn.example.test/master.m3u8?token=a%2Fb"
@@ -68,6 +98,8 @@ def test_subtitle_tracks_are_enriched_and_english_is_detected():
     variant = output["results"][0]["variants"][0]
     assert variant["url"] == "https://cdn.example/master.m3u8"
     assert variant["url_details"]["upstream_url"] == "https://cdn.example/master.m3u8"
+    assert variant["url_details"]["proxy_url"].startswith("https://zxcstream-mirror.ai.studio/api/stream/proxy?")
+    assert variant["url_details"]["requires_proxy"] is True
     assert variant["url_details"]["msa_proxy_url"] is None
     assert variant["subtitles"][0]["url"] == "https://cdn.example/en.vtt"
     assert variant["language_code"] == "en"
