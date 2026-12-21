@@ -126,6 +126,11 @@ def _prioritize_catalogue(catalogue: dict) -> dict:
     catalogue["status"] = "empty" if not catalogue["variants"] else (
         "ok" if catalogue["successful_resolvers"] == len(results) else "partial"
     )
+    if not catalogue["variants"]:
+        catalogue["message"] = (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned."
+        )
     return catalogue
 
 
@@ -224,7 +229,11 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
         "global_subtitles": global_subtitles,
         "subtitle_count": len(subtitles),
         "english_subtitles": english_subtitles,
-        "message": "No resolver results were received." if not results else None,
+        "message": (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned." if not variants
+            else None
+        ),
         "upstream_done": next(
             (c.get("upstream_done") for c in catalogues if c.get("upstream_done")),
             None,
