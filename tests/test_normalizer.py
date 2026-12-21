@@ -36,13 +36,16 @@ def test_normalizer_preserves_resolver_and_nested_variants():
     assert output["results"][1]["error"] == "not found"
 
 
-def test_zxc_relative_proxy_url_exposes_both_candidates():
+def test_zxc_proxy_wrapper_is_unwrapped_without_any_relay_candidate():
     raw = "/api/stream/proxy?url=https%3A%2F%2Fmb.streamrip.fun%2Fm%2Fopaque%3Ff%3D.m3u8"
     info = describe_url(raw)
     assert info["original_url"] == raw
-    assert info["proxy_url"].startswith("https://zxcstream-mirror.ai.studio/api/stream/proxy?")
+    assert info["proxy_url"] is None
+    assert info["msa_proxy_url"] is None
     assert info["upstream_url"] == "https://mb.streamrip.fun/m/opaque?f=.m3u8"
-    assert [x["kind"] for x in info["playback_candidates"]] == ["direct", "proxy"]
+    assert info["playback_candidates"] == [{
+        "url": "https://mb.streamrip.fun/m/opaque?f=.m3u8", "kind": "direct"
+    }]
 
 
 def test_direct_url_is_not_unwrapped_or_changed():
@@ -63,7 +66,8 @@ def test_subtitle_tracks_are_enriched_and_english_is_detected():
                        "language": "English"}]}]}}]
     output = normalize_events(request, events)
     variant = output["results"][0]["variants"][0]
-    assert variant["url"].startswith("/api/stream/proxy?")
+    assert variant["url_details"]["upstream_url"] == "https://cdn.example/master.m3u8"
+    assert variant["url_details"]["msa_proxy_url"] is None
     assert variant["language_code"] == "en"
     assert variant["subtitles"][0]["language_code"] == "en"
     assert variant["subtitles"][0]["url_details"]["upstream_url"] == "https://cdn.example/en.vtt"
