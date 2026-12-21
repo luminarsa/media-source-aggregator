@@ -643,7 +643,7 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         )
 
     return {
-        "status": "empty" if not results else ("ok" if successful == len(results) else "partial"),
+        "status": "empty" if not variants else ("ok" if successful == len(results) else "partial"),
         "request": request.model_dump(by_alias=True, exclude_none=True),
         "total_resolvers": len(results),
         "successful_resolvers": successful,
