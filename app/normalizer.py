@@ -51,10 +51,21 @@ def infer_media_type(url: Any, explicit: Any = None) -> str | None:
     """Infer the actual container/protocol from a URL before trusting generic labels."""
     if isinstance(url, str) and url.strip():
         try:
-            path = urlsplit(url.strip()).path.lower()
+            parsed = urlsplit(url.strip())
+            path = parsed.path.lower()
             for extension, media_type in _MEDIA_EXTENSIONS.items():
                 if path.endswith(extension):
                     return media_type
+            # Provider proxy endpoints sometimes hide the real media URL in a
+            # query parameter. Inspect common URL-bearing parameters without
+            # changing or unwrapping the URL that will be returned to the player.
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            for key in ("url", "src", "file", "source", "link", "target"):
+                for candidate in query.get(key, []):
+                    candidate_path = urlsplit(candidate).path.lower()
+                    for extension, media_type in _MEDIA_EXTENSIONS.items():
+                        if candidate_path.endswith(extension):
+                            return media_type
         except ValueError:
             pass
     value = str(explicit or "").strip().lower()
