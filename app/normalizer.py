@@ -3,6 +3,7 @@ from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from app.schemas import SourceRequest
+from app.proxy import build_proxy_url
 
 
 def _first(*values: Any) -> Any:
@@ -39,7 +40,7 @@ def _http_url(value: Any) -> bool:
         return False
 
 
-def describe_url(value: Any) -> dict[str, Any]:
+def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str, Any]:
     """Retain the exact URL and expose direct/proxy playback candidates."""
     original = value if isinstance(value, str) else None
     if not original:
@@ -62,6 +63,9 @@ def describe_url(value: Any) -> dict[str, Any]:
         candidates.append({"url": upstream, "kind": "direct"})
     if absolute and _http_url(absolute):
         candidates.append({"url": absolute, "kind": "proxy" if is_proxy else "direct"})
+    msa_proxy = build_proxy_url(upstream or absolute or raw, headers)
+    if msa_proxy:
+        candidates.append({"url": msa_proxy, "kind": "msa_proxy"})
     unique, seen = [], set()
     for item in candidates:
         if item["url"] not in seen:
@@ -70,6 +74,7 @@ def describe_url(value: Any) -> dict[str, Any]:
     return {
         "original_url": original,
         "proxy_url": absolute if is_proxy or raw.startswith("/") else None,
+        "msa_proxy_url": msa_proxy,
         "upstream_url": upstream,
         "playback_candidates": unique,
         "url_kind": "zxc_proxy" if is_proxy else ("direct" if _http_url(raw) else "unknown"),
@@ -188,9 +193,11 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     effective_subtitles = _dedupe_tracks(own_subtitles + resolver_tracks)
     audio_raw = _first(item.get("audio"), item.get("audioTracks"), item.get("audio_tracks"), [])
     multi_langs = _language_values(item.get("multiLangs"))
+    metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
+    request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
     return {
         "url": url,
-        "url_details": describe_url(url),
+        "url_details": describe_url(url, request_headers if isinstance(request_headers, dict) else None),
         "quality": _first(
             infer_quality(
                 item.get("quality"), item.get("resolution"), item.get("height"),
