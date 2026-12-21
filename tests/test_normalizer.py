@@ -209,3 +209,34 @@ def test_quality_inference_uses_filename_but_not_signed_expiry_query():
     assert infer_quality(
         "https://cdn.example/master.m3u8?Expires=1796672868"
     ) is None
+
+
+def test_resolver_proxy_url_and_msa_proxy_are_exposed_as_playback_candidates(monkeypatch):
+    monkeypatch.setenv("STREAM_PROXY_SECRET", "test-secret")
+    monkeypatch.setenv("STREAM_PROXY_BASE_URL", "https://msa.example.test")
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    events = [{
+        "type": "result",
+        "result": {
+            "id": "resolver-with-proxy",
+            "success": True,
+            "links": [{
+                "url": "https://cdn.example.test/master.m3u8",
+                "proxy_url": "https://resolver.example.test/proxy?source=abc",
+                "type": "hls",
+                "headers": {"Referer": "https://provider.example.test/"},
+            }],
+        },
+    }]
+
+    output = normalize_events(request, events)
+    variant = output["results"][0]["variants"][0]
+    details = variant["url_details"]
+
+    assert details["resolver_proxy_url"] == "https://resolver.example.test/proxy?source=abc"
+    assert details["proxy_url"] == details["resolver_proxy_url"]
+    assert details["requires_proxy"] is True
+    assert details["msa_proxy_url"].startswith("https://msa.example.test/api/proxy/stream/")
+    assert {candidate["kind"] for candidate in details["playback_candidates"]} == {
+        "direct", "resolver_proxy", "msa_proxy"
+    }
