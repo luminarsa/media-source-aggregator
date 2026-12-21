@@ -194,7 +194,7 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
             "total_resolvers": resolver_count,
             "total_variants": variant_count,
             "provider_errors": provider_errors,
-            "success": resolver_count > 0,
+            "success": variant_count > 0,
         })
     except WebSocketDisconnect:
         logger.info(

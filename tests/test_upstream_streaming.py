@@ -89,7 +89,11 @@ def test_x8rr_already_normalized_result_is_not_wrapped_again():
         "variants": [{"url": "https://media.example/one.m3u8"}],
     }
 
-    assert _normalize_x8rr_result(request, result) == [result]
+    normalized = _normalize_x8rr_result(request, result)
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "movies-x8rr-hexa"
+    assert normalized[0]["variants"][0]["type"] == "hls"
+    assert normalized[0]["success"] is True
 
 
 
@@ -133,3 +137,57 @@ def test_x8rr_cached_sse_event_envelope_is_normalized_individually():
     assert normalized[0]["success"] is True
     assert normalized[0]["variants"][0]["url"] == "https://media.example/cached-hexa.m3u8"
     assert normalized[0]["variants"][0]["quality"] == "1080p"
+
+
+
+def test_vyla_provider_is_retained_when_it_only_returns_unsupported_links():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "source": "vidlink",
+        "label": "VidLink",
+        "success": True,
+        "streams": [{
+            "url": "https://media.example/movie.webm",
+            "quality": "1080p",
+            "type": "webm",
+        }],
+    }
+    normalized = _normalize_vyla_result(request, result)
+    assert len(normalized) == 1
+    assert normalized[0]["label"] == "VidLink"
+    assert normalized[0]["variants"] == []
+    assert normalized[0]["success"] is False
+
+
+
+def test_x8rr_empty_stream_list_still_returns_resolver_entry():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "resolverId": "vidlink",
+        "label": "VidLink",
+        "streams": [],
+        "cached": True,
+    }
+    normalized = _normalize_x8rr_result(request, result)
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "movies-x8rr-vidlink"
+    assert normalized[0]["label"] == "VidLink"
+    assert normalized[0]["variants"] == []
+    assert normalized[0]["success"] is False
+
+
+
+def test_x8rr_already_normalized_unsupported_variant_is_filtered_but_resolver_remains():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "id": "movies-x8rr-vidlink",
+        "resolve_engine": "movies-x8rr",
+        "label": "VidLink",
+        "success": True,
+        "variants": [{"url": "https://media.example/one.mp4", "type": "mp4"}],
+    }
+    normalized = _normalize_x8rr_result(request, result)
+    assert len(normalized) == 1
+    assert normalized[0]["label"] == "VidLink"
+    assert normalized[0]["variants"] == []
+    assert normalized[0]["success"] is False

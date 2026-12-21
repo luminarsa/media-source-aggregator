@@ -122,7 +122,10 @@ def test_x8rr_tv_streams_normalize_to_descending_quality():
     request = SourceRequest(tmdbId="66732", mediaType="tv", season=1, episode=1)
     output = normalize_events(request, streams_to_events(streams))
     qualities = [v["quality"] for resolver in output["results"] for v in resolver["variants"]]
-    assert qualities == ["2160p", "720p", "480p"]
+    assert qualities == ["720p", "480p"]
+    vidlink = next(item for item in output["results"] if item["upstream_id"] == "vidlink")
+    assert vidlink["variants"] == []
+    assert vidlink["success"] is False
     assert output["request"]["mediaType"] == "tv"
     assert output["request"]["season"] == 1
     assert output["request"]["episode"] == 1
@@ -155,10 +158,10 @@ def test_x8rr_cms_4k_path_is_exposed_as_2160p_in_tv_catalogue():
         resolver for resolver in output["results"]
         if resolver["upstream_id"] == "vidlink"
     )
-    assert [variant["quality"] for variant in vidlink["variants"]] == ["2160p", "1080p"]
-    assert vidlink["variants"][0]["type"] == "file"
-    assert vidlink["variants"][0]["metadata"]["request_headers"]["User-Agent"] == "okhttp/4.12.0"
-    assert output["variants"][0]["quality"] == "2160p"
+    assert vidlink["variants"] == []
+    assert vidlink["success"] is False
+    assert output["variants"] == []
+    assert output["status"] == "empty"
 
 
 

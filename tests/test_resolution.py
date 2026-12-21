@@ -137,13 +137,13 @@ def test_cached_catalogue_priority_is_applied_without_re_resolving():
                 "id": "vyla-other",
                 "upstream_id": "other",
                 "resolve_engine": "vyla-sdk",
-                "variants": [{"url": "https://cdn.example/other", "quality": "2160p"}],
+                "variants": [{"url": "https://cdn.example/other.m3u8", "type": "hls", "quality": "2160p"}],
             },
             {
                 "id": "vyla-cno",
                 "upstream_id": "cno",
                 "resolve_engine": "vyla-sdk",
-                "variants": [{"url": "https://cdn.example/cno", "quality": "720p"}],
+                "variants": [{"url": "https://cdn.example/cno.m3u8", "type": "hls", "quality": "720p"}],
             },
         ],
         "variants": [],
@@ -153,5 +153,47 @@ def test_cached_catalogue_priority_is_applied_without_re_resolving():
 
     assert [item["upstream_id"] for item in result["results"]] == ["cno", "other"]
     assert [item["url"] for item in result["variants"]] == [
-        "https://cdn.example/cno", "https://cdn.example/other"
+        "https://cdn.example/cno.m3u8", "https://cdn.example/other.m3u8"
     ]
+
+
+
+def test_merge_keeps_resolver_with_no_supported_variants():
+    request = SourceRequest(tmdbId="1584720", mediaType="movie")
+    result = main._merge_catalogues([{
+        "request": request.model_dump(by_alias=True, exclude_none=True),
+        "results": [{
+            "id": "vidlink", "label": "VidLink", "success": True,
+            "metadata": {"provider": "VidLink"},
+            "variants": [{
+                "url": "https://cdn.example/video.mp4",
+                "type": "mp4", "quality": "1080p",
+            }],
+        }],
+        "subtitles": [], "global_subtitles": [], "upstream": "zxc",
+    }])
+
+    assert result["total_resolvers"] == 1
+    assert result["results"][0]["id"] == "vidlink"
+    assert result["results"][0]["variants"] == []
+    assert result["results"][0]["success"] is False
+    assert result["variants"] == []
+    assert result["total_variants"] == 0
+
+
+def test_cached_catalogue_is_filtered_before_being_returned():
+    catalogue = {
+        "results": [{
+            "id": "vidlink", "success": True,
+            "variants": [
+                {"url": "https://cdn.example/keep.m3u8", "quality": "1080p"},
+                {"url": "https://cdn.example/drop.mp4", "type": "mp4", "quality": "720p"},
+            ],
+        }],
+        "variants": [],
+    }
+    result = main._prioritize_catalogue(catalogue)
+    assert [variant["url"] for variant in result["variants"]] == [
+        "https://cdn.example/keep.m3u8"
+    ]
+    assert result["total_variants"] == 1

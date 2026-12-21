@@ -51,20 +51,108 @@ def infer_media_type(url: Any, explicit: Any = None) -> str | None:
     """Infer the actual container/protocol from a URL before trusting generic labels."""
     if isinstance(url, str) and url.strip():
         try:
-            path = urlsplit(url.strip()).path.lower()
+            parsed = urlsplit(url.strip())
+            path = parsed.path.lower()
             for extension, media_type in _MEDIA_EXTENSIONS.items():
                 if path.endswith(extension):
                     return media_type
+            # Provider proxy endpoints sometimes hide the real media URL in a
+            # query parameter. Inspect common URL-bearing parameters without
+            # changing or unwrapping the URL that will be returned to the player.
+            query = parse_qs(parsed.query, keep_blank_values=True)
+            for key in ("url", "src", "file", "source", "link", "target"):
+                for candidate in query.get(key, []):
+                    candidate_path = urlsplit(candidate).path.lower()
+                    for extension, media_type in _MEDIA_EXTENSIONS.items():
+                        if candidate_path.endswith(extension):
+                            return media_type
         except ValueError:
             pass
     value = str(explicit or "").strip().lower()
-    aliases = {"m3u8": "hls", "mpegurl": "hls", "application/vnd.apple.mpegurl": "hls",
-               "mpd": "dash", "mpeg-dash": "dash", "video/mp4": "mp4",
-               "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
-               "file": None, "video": None, "unknown": None, "auto": None}
+    aliases = {
+        "m3u8": "hls", "mpegurl": "hls", "application/vnd.apple.mpegurl": "hls",
+        "application/x-mpegurl": "hls", "mpd": "dash", "mpeg-dash": "dash",
+        "application/dash+xml": "dash", "video/mp4": "mp4",
+        "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
+        "file": None, "video": None, "unknown": None, "auto": None,
+    }
+    if value in aliases:
+        return aliases[value]
     if value in aliases:
         return aliases[value]
     return value if value in {"hls", "dash", "mp4", "m4v", "webm", "mkv"} else None
+
+
+def media_variant_type(variant: dict[str, Any]) -> str | None:
+    """Identify a stream format, including formats hidden behind known proxy URLs."""
+    url = _first(variant.get("url"), variant.get("link"), variant.get("file"), variant.get("src"))
+    media_type = infer_media_type(url, variant.get("type"))
+    if media_type is not None:
+        return media_type
+
+    details = variant.get("url_details")
+    details = details if isinstance(details, dict) else {}
+    for candidate in (
+        details.get("upstream_url"),
+        details.get("original_url"),
+        details.get("proxy_url"),
+        variant.get("provider_proxy_url"),
+        variant.get("proxy_url"),
+        variant.get("resolver_proxy_url"),
+    ):
+        media_type = infer_media_type(candidate)
+        if media_type is not None:
+            return media_type
+    return None
+
+
+def is_supported_media_variant(variant: Any) -> bool:
+    """Temporary MSA playback policy: expose HLS and MPEG-DASH only."""
+    return isinstance(variant, dict) and media_variant_type(variant) in {"hls", "dash"}
+
+
+def filter_normalized_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Filter playback variants without dropping their provider/resolver entry."""
+    filtered = dict(result)
+    variants = []
+    for item in filtered.get("variants") or []:
+        if not isinstance(item, dict) or not is_supported_media_variant(item):
+            continue
+        variant = dict(item)
+        if not variant.get("type"):
+            variant["type"] = media_variant_type(variant)
+        variants.append(variant)
+    filtered["variants"] = variants
+    filtered["success"] = bool(variants) and bool(filtered.get("success", True))
+
+    capabilities = filtered.get("capabilities")
+    if isinstance(capabilities, dict):
+        capabilities = dict(capabilities)
+        formats = list(dict.fromkeys(v.get("type") for v in variants if v.get("type")))
+        qualities = list(dict.fromkeys(v.get("quality") for v in variants if v.get("quality")))
+        qualities.sort(key=_quality_rank, reverse=True)
+        languages = []
+        for variant in variants:
+            for code in [variant.get("language_code"), *(variant.get("multi_languages") or [])]:
+                if code and code not in languages:
+                    languages.append(code)
+            for track in variant.get("audio_tracks") or []:
+                code = track.get("language_code") if isinstance(track, dict) else None
+                if code and code not in languages:
+                    languages.append(code)
+        for dub in filtered.get("dubs") or []:
+            code = dub.get("language_code") if isinstance(dub, dict) else None
+            if code and code not in languages:
+                languages.append(code)
+        capabilities.update({
+            "formats": formats,
+            "qualities": qualities,
+            "languages": languages,
+            "has_english": "en" in languages,
+            "has_subtitles": bool(filtered.get("subtitles")) or any(v.get("has_subtitles") for v in variants),
+        })
+        filtered["capabilities"] = capabilities
+    return filtered
 
 
 def _is_obvious_non_media_url(url: Any) -> bool:
@@ -346,7 +434,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     if not codec and isinstance(language, str) and language.strip().lower() in {"hevc", "h265", "h.265", "avc", "h264", "h.264", "av1", "vp9"}:
         codec = language.strip()
         language = None
-    media_type = infer_media_type(url, item.get("type"))
+    media_type = infer_media_type(url, item.get("type")) or infer_media_type(url_details.get("upstream_url"))
     return {
         "url": playable_url,
         "proxy_url": url_details.get("proxy_url"),
@@ -406,6 +494,7 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
         for x in _as_list(raw.get("sources")) if isinstance(x, dict)
         and not _is_obvious_non_media_url(_first(x.get("url"), x.get("link"), x.get("file"), x.get("src")))
     )
+    variants = [variant for variant in variants if is_supported_media_variant(variant)]
     variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
     dubs = [
         _normalize_track(x, origin="resolver_dub")
@@ -554,7 +643,7 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         )
 
     return {
-        "status": "empty" if not results else ("ok" if successful == len(results) else "partial"),
+        "status": "empty" if not variants else ("ok" if successful == len(results) else "partial"),
         "request": request.model_dump(by_alias=True, exclude_none=True),
         "total_resolvers": len(results),
         "successful_resolvers": successful,
@@ -569,6 +658,10 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         "english_subtitles": [
             track for track in all_subtitles if track.get("language_code") == "en"
         ],
-        "message": "No resolver results were received." if not results else None,
+        "message": (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned." if not variants
+            else None
+        ),
         "upstream_done": done,
     }

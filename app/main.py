@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import cache
 from app.schemas import IngestRequest, SourceRequest
 from app.ndjson import parse_ndjson
-from app.normalizer import normalize_events
+from app.normalizer import filter_normalized_result, normalize_events
 from app.zxc_client import fetch_zxc_sources
 from app.x8rr_client import fetch_x8rr_sources
 from app.vyla_client import fetch_vyla_sources
@@ -86,7 +86,11 @@ def _vyla_resolver_priority(resolver: dict) -> int:
 
 def _prioritize_catalogue(catalogue: dict) -> dict:
     """Apply Vyla resolver priority to freshly resolved and cached catalogues."""
-    results = catalogue.get("results") or []
+    results = [
+        filter_normalized_result(item) if isinstance(item, dict) else item
+        for item in (catalogue.get("results") or [])
+    ]
+    catalogue["results"] = results
     results.sort(
         key=lambda resolver: (
             _vyla_resolver_priority(resolver),
@@ -106,6 +110,27 @@ def _prioritize_catalogue(catalogue: dict) -> dict:
     )
     catalogue["results"] = results
     catalogue["variants"] = [variant for _, variant in prioritized_variants]
+    catalogue["total_resolvers"] = len(results)
+    catalogue["successful_resolvers"] = sum(1 for item in results if item.get("success"))
+    catalogue["failed_resolvers"] = len(results) - catalogue["successful_resolvers"]
+    catalogue["total_variants"] = len(catalogue["variants"])
+    catalogue["english_variants"] = sum(
+        1 for variant in catalogue["variants"]
+        if variant.get("language_code") == "en" or "en" in (variant.get("multi_languages") or [])
+    )
+    catalogue["variants_with_subtitles"] = sum(
+        1 for variant in catalogue["variants"]
+        if (variant.get("language_code") == "en" or "en" in (variant.get("multi_languages") or []))
+        and variant.get("has_subtitles")
+    )
+    catalogue["status"] = "empty" if not catalogue["variants"] else (
+        "ok" if catalogue["successful_resolvers"] == len(results) else "partial"
+    )
+    if not catalogue["variants"]:
+        catalogue["message"] = (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned."
+        )
     return catalogue
 
 
@@ -118,7 +143,11 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
     upstream_names = []
 
     for catalogue in catalogues:
-        results.extend(catalogue.get("results") or [])
+        results.extend(
+            filter_normalized_result(item)
+            for item in (catalogue.get("results") or [])
+            if isinstance(item, dict)
+        )
         subtitles.extend(catalogue.get("subtitles") or [])
         global_subtitles.extend(catalogue.get("global_subtitles") or [])
         upstream_event_count += int(catalogue.get("upstream_event_count") or 0)
@@ -182,7 +211,7 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
     successful = sum(1 for resolver in results if resolver.get("success"))
 
     return {
-        "status": "empty" if not results else (
+        "status": "empty" if not variants else (
             "ok" if successful == len(results) else "partial"
         ),
         "request": catalogues[0].get("request", {}) if catalogues else {},
@@ -200,7 +229,11 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
         "global_subtitles": global_subtitles,
         "subtitle_count": len(subtitles),
         "english_subtitles": english_subtitles,
-        "message": "No resolver results were received." if not results else None,
+        "message": (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned." if not variants
+            else None
+        ),
         "upstream_done": next(
             (c.get("upstream_done") for c in catalogues if c.get("upstream_done")),
             None,
@@ -259,15 +292,21 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
             )
         else:
             catalogues.append(outcome)
-            provider_results = outcome.get("results") or []
+            provider_results = [
+                filter_normalized_result(item)
+                for item in (outcome.get("results") or [])
+                if isinstance(item, dict)
+            ]
+            outcome["results"] = provider_results
+            provider_variant_count = sum(
+                len(item.get("variants") or []) for item in provider_results
+            )
             provider_status.append({
                 "provider": name,
-                "status": "ok" if provider_results else "empty",
+                "status": "ok" if provider_variant_count else "empty",
                 "error": None,
                 "resolver_count": len(provider_results),
-                "variant_count": sum(
-                    len(item.get("variants") or []) for item in provider_results
-                ),
+                "variant_count": provider_variant_count,
                 "upstream_summary": outcome.get("upstream_summary"),
             })
 

@@ -144,7 +144,10 @@ async def iter_zxc_events(
                         normalized = normalize_events(request, [event])
                         for resolver in normalized.get("results", []):
                             sequence += 1
-                            if _is_source_event(line) and not first_source_logged:
+                            # Only a resolver with an accepted HLS/DASH variant
+                            # counts as the first playable source. MP4/WebM/MKV-only
+                            # results must not trigger the early-stop grace period.
+                            if resolver.get("success") and not first_source_logged:
                                 first_source_logged = True
                                 first_source_at = time.perf_counter()
                                 logger.info(

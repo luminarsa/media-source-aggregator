@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.normalizer import normalize_events
+from app.normalizer import filter_normalized_result, normalize_events
 from app.schemas import SourceRequest
 from app.vyla_client import streams_to_events as vyla_streams_to_events
 from app.x8rr_client import streams_to_events as x8rr_streams_to_events
@@ -110,7 +110,7 @@ def _normalize_x8rr_result(request: SourceRequest, result: Any) -> list[dict[str
     if isinstance(result.get("result"), dict):
         result = result["result"]
     if _already_normalized(result):
-        return [result]
+        return [filter_normalized_result(result)]
 
     # Some upstream builds emit the MSA-like resolver shape with links.
     if isinstance(result.get("links"), list):
@@ -121,6 +121,36 @@ def _normalize_x8rr_result(request: SourceRequest, result: Any) -> list[dict[str
     # resolver. Older/alternate builds may wrap them in a "streams" property.
     streams = result.get("streams")
     if isinstance(streams, list):
+        resolver_id = (
+            result.get("resolverId") or result.get("resolver_id")
+            or result.get("id") or result.get("provider")
+        )
+        if not streams:
+            # Preserve the resolver/provider entry even when the upstream
+            # explicitly reports no streams for it.
+            source_id = str(resolver_id or "empty")
+            resolver_id = (
+                source_id if source_id.startswith("movies-x8rr-")
+                else f"movies-x8rr-{source_id}"
+            )
+            empty_result = {
+                "id": resolver_id,
+                "upstreamId": source_id,
+                "resolveEngine": "movies-x8rr",
+                "engineTag": "X8RR",
+                "label": result.get("label") or result.get("resolverName") or str(resolver_id or "Movies-X8RR"),
+                "success": False,
+                "links": [],
+                "metadata": {
+                    key: value for key, value in result.items()
+                    if key not in {"streams", "links", "sources"}
+                },
+            }
+            normalized = normalize_events(request, [{
+                "type": "result", "result": empty_result,
+            }])
+            return normalized.get("results") or []
+
         resolver_id = (
             result.get("resolverId") or result.get("resolver_id")
             or result.get("id") or result.get("provider")
