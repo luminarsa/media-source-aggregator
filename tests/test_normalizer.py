@@ -285,3 +285,24 @@ def test_obvious_non_media_slowdown_endpoint_is_rejected():
     assert output["results"][0]["success"] is False
     assert output["results"][0]["variants"] == []
     assert output["total_variants"] == 0
+
+
+def test_provider_owned_proxy_url_is_passed_through_without_lumina_proxy():
+    provider_url = "https://www.chillflix.pw/api/cinepro/proxy?px=abc"
+    info = describe_url(provider_url, headers={"Referer": "https://www.chillflix.pw/"}, requires_proxy=True)
+    assert info["original_url"] == provider_url
+    assert info["proxy_url"] is None
+    assert info["resolver_proxy_url"] is None
+    assert info["msa_proxy_url"] is None
+    assert info["requires_proxy"] is False
+    assert info["url_kind"] == "provider_proxy"
+    assert info["playback_candidates"] == [{"url": provider_url, "kind": "provider_proxy"}]
+
+
+def test_provider_proxy_supplied_in_proxy_field_is_not_wrapped():
+    provider_url = "https://provider.example/api/proxy?id=123"
+    info = describe_url("https://cdn.example/video.m3u8", resolver_proxy_url=provider_url, requires_proxy=True)
+    assert info["proxy_url"] is None
+    assert info["resolver_proxy_url"] is None
+    assert info["requires_proxy"] is False
+    assert info["playback_candidates"] == [{"url": provider_url, "kind": "provider_proxy"}]
