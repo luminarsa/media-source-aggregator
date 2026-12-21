@@ -81,7 +81,7 @@ def streams_to_events(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if not media_type:
                 media_type = (
                     "hls" if re.search(r"\.m3u8(?:[?#]|$)", url, re.I)
-                    else "file" if re.search(r"\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.I)
+                    else "file" if re.search(r"\.(?:mp4|m4v|mkv|webm)(?:[?#]|$)", url, re.I)
                     else None
                 )
 
