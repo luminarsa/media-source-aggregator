@@ -74,6 +74,42 @@ def _quality_rank(value: object) -> int:
     return int(match.group(1)) if match else 0
 
 
+def _vyla_resolver_priority(resolver: dict) -> int:
+    """Give Vyla CNO and HDHub first position without reordering other providers."""
+    if str(resolver.get("resolve_engine") or "").lower() != "vyla-sdk":
+        return 2
+    upstream_id = str(resolver.get("upstream_id") or "").strip().lower()
+    if not upstream_id:
+        metadata = resolver.get("metadata") or {}
+        upstream_id = str(metadata.get("provider_source") or "").strip().lower()
+    return {"cno": 0, "hdhub": 1}.get(upstream_id, 2)
+
+
+def _prioritize_catalogue(catalogue: dict) -> dict:
+    """Apply Vyla resolver priority to freshly resolved and cached catalogues."""
+    results = catalogue.get("results") or []
+    results.sort(
+        key=lambda resolver: (
+            _vyla_resolver_priority(resolver),
+            -max(
+                (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
+                default=0,
+            ),
+        )
+    )
+    prioritized_variants = []
+    for resolver in results:
+        priority = _vyla_resolver_priority(resolver)
+        for variant in resolver.get("variants") or []:
+            prioritized_variants.append((priority, variant))
+    prioritized_variants.sort(
+        key=lambda item: (item[0], -_quality_rank(item[1].get("quality")))
+    )
+    catalogue["results"] = results
+    catalogue["variants"] = [variant for _, variant in prioritized_variants]
+    return catalogue
+
+
 def _merge_catalogues(catalogues: list[dict]) -> dict:
     """Combine provider catalogues while retaining the existing response schema."""
     results = []
@@ -113,20 +149,29 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
             reverse=True,
         )
     results.sort(
-        key=lambda resolver: max(
-            (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
-            default=0,
-        ),
-        reverse=True,
+        key=lambda resolver: (
+            _vyla_resolver_priority(resolver),
+            -max(
+                (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
+                default=0,
+            ),
+        )
     )
-    variants = [
-        variant
-        for resolver in results
-        for variant in (resolver.get("variants") or [])
-    ]
+    variant_priorities = {}
+    variants = []
+    for resolver in results:
+        priority = _vyla_resolver_priority(resolver)
+        for variant in resolver.get("variants") or []:
+            variants.append(variant)
+            variant_priorities[id(variant)] = priority
     # Also expose one globally ordered stream list while retaining the
     # resolver-nested schema for existing clients.
-    variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
+    variants.sort(
+        key=lambda variant: (
+            variant_priorities.get(id(variant), 2),
+            -_quality_rank(variant.get("quality")),
+        )
+    )
     english_variants = [
         variant for variant in variants
         if variant.get("language_code") == "en"
@@ -297,7 +342,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
     cached = None if force_refresh else await cache.get_fresh(key)
     if cached is not None:
         logger.info("source_cache_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-        return cached
+        return _prioritize_catalogue(cached)
 
     stale = None if force_refresh else await cache.get_stale(key)
     if stale is not None:
@@ -307,13 +352,13 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
             request.tmdb_id,
         )
         _schedule_refresh(request, key)
-        return stale
+        return _prioritize_catalogue(stale)
 
     async with _lock_for(key):
         cached = None if force_refresh else await cache.get_fresh(key)
         if cached is not None:
             logger.info("source_cache_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-            return cached
+            return _prioritize_catalogue(cached)
 
         token = await cache.acquire_lock(key)
         if token is None:
@@ -326,7 +371,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
                 cached = None if force_refresh else await cache.get_fresh(key)
                 if cached is not None:
                     logger.info("source_cache_distributed_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-                    return cached
+                    return _prioritize_catalogue(cached)
 
             # Reuse a stale catalogue rather than making a user wait behind a
             # different worker's upstream race. If there is no stale value,
@@ -338,7 +383,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
                     request.media_type, request.tmdb_id,
                     round((time.perf_counter() - wait_started) * 1000),
                 )
-                return stale
+                return _prioritize_catalogue(stale)
             logger.warning(
                 "source_cache_lock_wait_expired media=%s tmdb=%s waited_ms=%s; resolving without distributed lock",
                 request.media_type, request.tmdb_id,

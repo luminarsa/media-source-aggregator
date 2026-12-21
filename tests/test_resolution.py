@@ -99,3 +99,67 @@ def test_all_provider_failures_return_empty_response_without_caching(monkeypatch
     assert all(item["status"] == "error" for item in result["provider_status"])
     assert "No source providers returned playable streams." in result["message"]
     assert cache_writes == []
+
+
+
+def test_vyla_cno_and_hdhub_are_prioritized_in_catalogue_and_flat_variants():
+    request = SourceRequest(tmdbId="1584720", mediaType="movie")
+
+    def resolver(source, quality):
+        return {
+            "id": f"vyla-{source}",
+            "upstream_id": source,
+            "resolve_engine": "vyla-sdk",
+            "success": True,
+            "variants": [{
+                "url": f"https://cdn.example/{source}.m3u8",
+                "quality": quality,
+                "language_code": "en",
+            }],
+        }
+
+    result = main._merge_catalogues([{
+        "request": request.model_dump(by_alias=True, exclude_none=True),
+        "results": [
+            resolver("other", "2160p"),
+            resolver("hdhub", "720p"),
+            resolver("cno", "1080p"),
+        ],
+        "subtitles": [],
+        "global_subtitles": [],
+        "upstream": "vyla-sdk",
+    }])
+
+    assert [item["upstream_id"] for item in result["results"]] == [
+        "cno", "hdhub", "other"
+    ]
+    assert [item["url"].rsplit("/", 1)[-1] for item in result["variants"]] == [
+        "cno.m3u8", "hdhub.m3u8", "other.m3u8"
+    ]
+
+
+def test_cached_catalogue_priority_is_applied_without_re_resolving():
+    catalogue = {
+        "results": [
+            {
+                "id": "vyla-other",
+                "upstream_id": "other",
+                "resolve_engine": "vyla-sdk",
+                "variants": [{"url": "https://cdn.example/other", "quality": "2160p"}],
+            },
+            {
+                "id": "vyla-cno",
+                "upstream_id": "cno",
+                "resolve_engine": "vyla-sdk",
+                "variants": [{"url": "https://cdn.example/cno", "quality": "720p"}],
+            },
+        ],
+        "variants": [],
+    }
+
+    result = main._prioritize_catalogue(catalogue)
+
+    assert [item["upstream_id"] for item in result["results"]] == ["cno", "other"]
+    assert [item["url"] for item in result["variants"]] == [
+        "https://cdn.example/cno", "https://cdn.example/other"
+    ]
