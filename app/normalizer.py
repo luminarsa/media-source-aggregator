@@ -154,22 +154,28 @@ def describe_url(
         if isinstance(provider_proxy_url, str) and _http_url(provider_proxy_url.strip())
         else None
     )
+    url_is_provider_proxy = bool(
+        absolute and not is_zxc_wrapper and _is_provider_proxy_url(absolute)
+    )
     detected_provider_proxy = (
-        absolute if absolute and not is_zxc_wrapper and _is_provider_proxy_url(absolute)
-        else (explicit_proxy if explicit_proxy and _is_provider_proxy_url(explicit_proxy) else None)
+        explicit_proxy if explicit_proxy and _is_provider_proxy_url(explicit_proxy) else None
     )
     provider_proxy = supplied_provider_proxy or detected_provider_proxy
-
-    proxy_url = absolute if is_zxc_wrapper else (provider_proxy or explicit_proxy)
-    direct_url = upstream or (absolute if absolute and not is_zxc_wrapper and absolute != provider_proxy else None)
-    proxy_required = bool(requires_proxy or is_zxc_wrapper)
+    proxy_url = absolute if is_zxc_wrapper else provider_proxy
+    direct_url = upstream or (
+        absolute if absolute and not is_zxc_wrapper and not url_is_provider_proxy else None
+    )
+    proxy_required = False if url_is_provider_proxy else bool(requires_proxy or is_zxc_wrapper)
     candidates = []
     if direct_url:
         candidates.append({"url": direct_url, "kind": "direct"})
-    if provider_proxy and provider_proxy != direct_url:
-        candidates.append({"url": provider_proxy, "kind": "provider_proxy"})
-    elif proxy_url and not provider_proxy and proxy_url != direct_url:
+    if provider_proxy:
+        if provider_proxy != direct_url:
+            candidates.append({"url": provider_proxy, "kind": "provider_proxy"})
+    elif proxy_url and proxy_url != direct_url:
         candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
+    elif url_is_provider_proxy and absolute:
+        candidates.append({"url": absolute, "kind": "provider_proxy"})
 
     return {
         "original_url": original,
@@ -181,7 +187,9 @@ def describe_url(
         "upstream_url": upstream,
         "requires_proxy": proxy_required,
         "playback_candidates": candidates,
-        "url_kind": "zxc_proxy" if is_zxc_wrapper else ("direct" if direct_url else ("provider_proxy" if provider_proxy else "unknown")),
+        "url_kind": "zxc_proxy" if is_zxc_wrapper else (
+            "direct" if direct_url else ("provider_proxy" if url_is_provider_proxy or provider_proxy else "unknown")
+        ),
     }
 
 
