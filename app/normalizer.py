@@ -1,3 +1,4 @@
+import os
 from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
@@ -55,7 +56,7 @@ def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str,
             "url_kind": "missing",
         }
 
-    base = "https://zxcstream-mirror.ai.studio/"
+    base = os.getenv("ZXC_BASE_URL", "https://zxcstream-mirror.ai.studio").rstrip("/") + "/"
     raw = original.strip()
     absolute = urljoin(base, raw) if raw.startswith("/") else (raw if _http_url(raw) else None)
     parsed = urlsplit(absolute) if absolute else None
