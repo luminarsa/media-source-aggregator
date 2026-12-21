@@ -1,6 +1,6 @@
 # Media Source Aggregator
 
-FastAPI service that accepts TMDB movie or TV episode identifiers, calls the external ZXC and movies-x8rr services in parallel, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
+FastAPI service that accepts TMDB movie or TV episode identifiers, calls the external ZXC, movies-x8rr, and Vyla services in parallel, and returns a structured JSON source catalogue. Resolver boundaries, variants, audio tracks, subtitles, and original provider metadata are preserved.
 
 ## Render deployment
 
@@ -110,7 +110,7 @@ Set `MOVIES_X8RR_BASE_URL` in Render if the x8rr service is hosted at a differen
 
 ## External Vyla SDK integration
 
-The aggregator calls the standalone Vyla SDK API wrapper over HTTP. Movie requests use `/api/v1/streams/movie/{tmdbId}`; TV episode requests use `/api/v1/streams/tv/{tmdbId}/{season}/{episode}`. Vyla's bulk response is converted into one MSA resolver entry per Vyla source, preserving each candidate URL, quality, media type, language, multi-audio languages, audio tracks, subtitle metadata, source labels, and candidate-specific request headers. Vyla source failures remain visible as failed resolver entries. A Vyla outage does not prevent ZXC, X8RR, or VidStuck results from being returned.
+The aggregator calls the standalone Vyla SDK API wrapper over HTTP. Movie requests use `/api/v1/streams/movie/{tmdbId}`; TV episode requests use `/api/v1/streams/tv/{tmdbId}/{season}/{episode}`. Vyla's bulk response is converted into one MSA resolver entry per Vyla source, preserving each candidate URL, quality, media type, language, multi-audio languages, audio tracks, subtitle metadata, source labels, and candidate-specific request headers. Vyla source failures remain visible as failed resolver entries. A Vyla outage does not prevent ZXC or X8RR results from being returned.
 
 Set `VYLA_BASE_URL` to the deployed Vyla API wrapper URL. If Vyla's `API_KEY` environment variable is enabled, set the matching value as the MSA `VYLA_API_KEY` Render secret. Do not commit the key. Candidate request headers are exposed in each normalized variant's `metadata.request_headers`; the player must apply them when loading a candidate. Subtitle language hints such as `subtitleLanguages` are retained as metadata but are not represented as playable subtitle tracks unless Vyla supplies actual subtitle track URLs.
 
@@ -140,10 +140,9 @@ The socket sends JSON messages with these event types:
 ZXC is consumed incrementally inside MSA. MSA also opens the standalone
 X8RR and Vyla SSE endpoints and converts each upstream resolver event into the
 same normalized MSA resolver shape before forwarding it over the player WebSocket.
-The X8RR and Vyla connections run concurrently with ZXC and VidStuck; MSA does
-not wait for either upstream catalogue to finish before forwarding earlier
-resolver results. VidStuck remains on its existing aggregate HTTP integration
-for now. A failure or empty result from one provider does not prevent the others
+The X8RR and Vyla connections run concurrently with ZXC; MSA does not wait
+for either upstream catalogue to finish before forwarding earlier resolver
+results. A failure or empty result from one provider does not prevent the others
 from contributing results.
 
 The upstream connections use the following additive SSE routes:
