@@ -299,10 +299,19 @@ def test_provider_owned_proxy_url_is_passed_through_without_lumina_proxy():
     assert info["playback_candidates"] == [{"url": provider_url, "kind": "provider_proxy"}]
 
 
-def test_provider_proxy_supplied_in_proxy_field_is_not_wrapped():
+def test_provider_proxy_is_preserved_alongside_the_direct_media_url():
     provider_url = "https://provider.example/api/proxy?id=123"
-    info = describe_url("https://cdn.example/video.m3u8", resolver_proxy_url=provider_url, requires_proxy=True)
-    assert info["proxy_url"] is None
+    direct_url = "https://cdn.example/video.m3u8"
+    info = describe_url(
+        direct_url,
+        provider_proxy_url=provider_url,
+        requires_proxy=True,
+    )
+    assert info["proxy_url"] == provider_url
+    assert info["provider_proxy_url"] == provider_url
     assert info["resolver_proxy_url"] is None
-    assert info["requires_proxy"] is False
-    assert info["playback_candidates"] == [{"url": provider_url, "kind": "provider_proxy"}]
+    assert info["requires_proxy"] is True
+    assert info["playback_candidates"] == [
+        {"url": direct_url, "kind": "direct"},
+        {"url": provider_url, "kind": "provider_proxy"},
+    ]

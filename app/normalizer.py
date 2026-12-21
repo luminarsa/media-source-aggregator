@@ -101,6 +101,7 @@ def describe_url(
     headers: dict[str, Any] | None = None,
     resolver_proxy_url: Any = None,
     requires_proxy: bool = False,
+    provider_proxy_url: Any = None,
 ) -> dict[str, Any]:
     """Describe direct and resolver-owned playback URLs without relaying media.
 
@@ -146,45 +147,53 @@ def describe_url(
         if not _http_url(explicit_proxy):
             explicit_proxy = None
 
-    # A provider-owned proxy endpoint is already the final playback URL.
-    # Never replace it with (or wrap it in) a Lumina resolver proxy.
-    provider_proxy = (
-        absolute if absolute and not is_zxc_wrapper and _is_provider_proxy_url(absolute)
-        else (explicit_proxy if explicit_proxy and _is_provider_proxy_url(explicit_proxy) else None)
+    # The provider may supply a direct media URL and a separate provider-owned
+    # proxy URL. Preserve both exactly as supplied; never manufacture a proxy.
+    supplied_provider_proxy = (
+        provider_proxy_url.strip()
+        if isinstance(provider_proxy_url, str) and _http_url(provider_proxy_url.strip())
+        else None
     )
-    if provider_proxy:
-        return {
-            "original_url": original,
-            "proxy_url": None,
-            "resolver_proxy_url": None,
-            "msa_proxy_url": None,
-            "upstream_url": None,
-            "requires_proxy": False,
-            "playback_candidates": [{"url": provider_proxy, "kind": "provider_proxy"}],
-            "url_kind": "provider_proxy",
-        }
-
-    proxy_url = absolute if is_zxc_wrapper else explicit_proxy
-    direct_url = upstream or (absolute if absolute and not is_zxc_wrapper else None)
-    proxy_required = bool(requires_proxy or is_zxc_wrapper)
+    url_is_provider_proxy = bool(
+        absolute and not is_zxc_wrapper and _is_provider_proxy_url(absolute)
+    )
+    detected_provider_proxy = (
+        explicit_proxy if explicit_proxy and _is_provider_proxy_url(explicit_proxy) else None
+    )
+    provider_proxy = supplied_provider_proxy or detected_provider_proxy
+    proxy_url = absolute if is_zxc_wrapper else (provider_proxy or explicit_proxy)
+    direct_url = upstream or (
+        absolute if absolute and not is_zxc_wrapper and not url_is_provider_proxy else None
+    )
+    proxy_required = False if url_is_provider_proxy else bool(requires_proxy or is_zxc_wrapper)
     candidates = []
-    if proxy_required and proxy_url:
+    # Preserve ZXC's own wrapper as its first candidate, as before. For
+    # ordinary upstream providers, the direct URL is first and a separately
+    # supplied provider proxy is retained as an alternate candidate.
+    if proxy_url and (is_zxc_wrapper or (proxy_required and not provider_proxy)):
         candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
     if direct_url:
         candidates.append({"url": direct_url, "kind": "direct"})
-    if not proxy_required and proxy_url:
+    if provider_proxy and provider_proxy != direct_url:
+        candidates.append({"url": provider_proxy, "kind": "provider_proxy"})
+    elif proxy_url and not is_zxc_wrapper and not provider_proxy and not proxy_required and proxy_url != direct_url:
         candidates.append({"url": proxy_url, "kind": "resolver_proxy"})
+    elif url_is_provider_proxy and absolute:
+        candidates.append({"url": absolute, "kind": "provider_proxy"})
 
     return {
         "original_url": original,
         "proxy_url": proxy_url,
-        "resolver_proxy_url": proxy_url,
+        "provider_proxy_url": provider_proxy,
+        "resolver_proxy_url": None if provider_proxy else proxy_url,
         # Compatibility field only: MSA never relays or serves media.
         "msa_proxy_url": None,
         "upstream_url": upstream,
         "requires_proxy": proxy_required,
         "playback_candidates": candidates,
-        "url_kind": "zxc_proxy" if is_zxc_wrapper else ("direct" if direct_url else "unknown"),
+        "url_kind": "zxc_proxy" if is_zxc_wrapper else (
+            "direct" if direct_url else ("provider_proxy" if url_is_provider_proxy or provider_proxy else "unknown")
+        ),
     }
 
 
@@ -313,6 +322,9 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     multi_langs = _language_values(item.get("multiLangs"))
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
+    provider_proxy_url = _first(
+        item.get("provider_proxy_url"), metadata.get("provider_proxy_url")
+    )
     resolver_proxy_url = _first(
         item.get("resolver_proxy_url"), item.get("proxy_url"),
         item.get("proxyUrl"), item.get("playback_proxy_url"),
@@ -327,6 +339,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
         request_headers if isinstance(request_headers, dict) else None,
         resolver_proxy_url,
         requires_proxy,
+        provider_proxy_url,
     )
     playable_url = url_details.get("upstream_url") or url
     codec = _first(item.get("codec"), item.get("video_codec"), item.get("videoCodec"))
@@ -337,6 +350,7 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     return {
         "url": playable_url,
         "proxy_url": url_details.get("proxy_url"),
+        "provider_proxy_url": url_details.get("provider_proxy_url"),
         "resolver_proxy_url": url_details.get("resolver_proxy_url"),
         "requires_proxy": url_details.get("requires_proxy", False),
         "request_headers": request_headers if isinstance(request_headers, dict) else {},
