@@ -16,6 +16,7 @@ from app.x8rr_client import fetch_x8rr_sources
 from app.vidstuck_client import fetch_vidstuck_sources
 from app.vyla_client import fetch_vyla_sources
 from app.streaming import router as streaming_router
+from app.proxy import router as proxy_router
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("media-source-aggregator")
@@ -26,6 +27,7 @@ app = FastAPI(
     version="0.4.0",
 )
 app.include_router(streaming_router)
+app.include_router(proxy_router)
 
 # The standalone player is hosted on a different Render origin. Allow its
 # browser GET requests to the catalogue API; origins can be restricted in
