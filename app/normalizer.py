@@ -658,6 +658,10 @@ def normalize_events(request: SourceRequest, events: list[dict[str, Any]]) -> di
         "english_subtitles": [
             track for track in all_subtitles if track.get("language_code") == "en"
         ],
-        "message": "No resolver results were received." if not results else None,
+        "message": (
+            "No resolver results were received." if not results
+            else "No HLS or DASH streams were returned." if not variants
+            else None
+        ),
         "upstream_done": done,
     }
