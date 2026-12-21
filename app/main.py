@@ -13,7 +13,6 @@ from app.ndjson import parse_ndjson
 from app.normalizer import normalize_events
 from app.zxc_client import fetch_zxc_sources
 from app.x8rr_client import fetch_x8rr_sources
-from app.vidstuck_client import fetch_vidstuck_sources
 from app.vyla_client import fetch_vyla_sources
 from app.streaming import router as streaming_router
 
@@ -213,7 +212,7 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
 
 async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     started = time.perf_counter()
-    # ZXC, X8RR, VidStuck and Vyla are independent external source services.
+    # ZXC, X8RR and Vyla are independent external source services.
     # This is deliberately longer than either provider's HTTP read timeout.
     # The upstream clients need time to connect, receive their response, and
     # normalize it before the aggregator's safety deadline is reached.
@@ -234,19 +233,16 @@ async def _resolve_and_cache(request: SourceRequest, key: str) -> dict:
     # Run both upstreams at the same time. A slow/unresponsive service is
     # isolated at the deadline and cannot hold the whole catalogue open.
     # Existing ZXC and X8RR integrations remain independent and unchanged.
-    # ZXCStream.com uses VidStuck as its main-server resolver, so this is one
-    # VidStuck integration rather than a duplicate request to the same backend.
     outcomes = await asyncio.gather(
         bounded_fetch("zxc", fetch_zxc_sources),
         bounded_fetch("movies-x8rr", fetch_x8rr_sources),
-        bounded_fetch("vidstuck", fetch_vidstuck_sources),
         bounded_fetch("vyla-sdk", fetch_vyla_sources),
         return_exceptions=True,
     )
     catalogues = []
     errors = []
     provider_status = []
-    for name, outcome in zip(("zxc", "movies-x8rr", "vidstuck", "vyla-sdk"), outcomes):
+    for name, outcome in zip(("zxc", "movies-x8rr", "vyla-sdk"), outcomes):
         if isinstance(outcome, Exception):
             error = str(outcome)[:500]
             errors.append(f"{name}: {error}")
