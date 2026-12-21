@@ -92,6 +92,17 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
 
     async def produce_incremental(provider: str) -> None:
         count = 0
+        # Keep non-priority Vyla results in a short in-memory buffer until CNO
+        # and HDHub have both reported, so their resolver events reach the
+        # player first. Other providers continue to stream independently.
+        priority_keys = {"cno", "hdhub"}
+        priority_seen: set[str] = set()
+        pending_vyla_events: list[dict] = []
+
+        async def flush_pending_vyla_events() -> None:
+            while pending_vyla_events:
+                await queue.put(pending_vyla_events.pop(0))
+
         try:
             async def consume():
                 nonlocal count
@@ -99,6 +110,25 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
                     event_type = event.get("type")
                     if event_type == "resolver_result":
                         count += 1
+                        if provider == "vyla-sdk":
+                            result = event.get("result") or {}
+                            metadata = result.get("metadata") or {}
+                            source_key = str(
+                                result.get("upstream_id")
+                                or metadata.get("provider_source")
+                                or ""
+                            ).strip().lower()
+                            if source_key in priority_keys:
+                                await queue.put(event)
+                                priority_seen.add(source_key)
+                                if priority_seen >= priority_keys:
+                                    await flush_pending_vyla_events()
+                                continue
+                            if len(priority_seen) < len(priority_keys):
+                                pending_vyla_events.append(event)
+                                continue
+                    if provider == "vyla-sdk" and event_type == "provider_summary":
+                        await flush_pending_vyla_events()
                     await queue.put(event)
 
             await asyncio.wait_for(consume(), timeout=provider_deadline)
@@ -119,6 +149,8 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
                 "error": str(exc)[:500],
             })
         finally:
+            if provider == "vyla-sdk":
+                await flush_pending_vyla_events()
             await queue.put({
                 "type": "provider_complete",
                 "provider": provider,
