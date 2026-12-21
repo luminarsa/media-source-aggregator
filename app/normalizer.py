@@ -40,44 +40,91 @@ def _http_url(value: Any) -> bool:
         return False
 
 
-def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Retain the exact URL and expose direct/proxy playback candidates."""
+def describe_url(
+    value: Any,
+    headers: dict[str, Any] | None = None,
+    resolver_proxy_url: Any = None,
+) -> dict[str, Any]:
+    """Retain direct and resolver-provided URLs and expose safe proxy fallbacks."""
     original = value if isinstance(value, str) else None
     if not original:
-        return {"original_url": original, "proxy_url": None, "upstream_url": None,
-                "playback_candidates": [], "url_kind": "missing"}
-    base = os.getenv("ZXC_BASE_URL", "https://zxcstream-mirror.ai.studio").rstrip("/") + "/"
+        return {
+            "original_url": original, "proxy_url": None,
+            "resolver_proxy_url": None, "msa_proxy_url": None,
+            "upstream_url": None, "requires_proxy": False,
+            "playback_candidates": [], "url_kind": "missing",
+        }
+
+    zxc_base = os.getenv(
+        "ZXC_BASE_URL", "https://zxcstream-mirror.ai.studio"
+    ).rstrip("/") + "/"
     raw = original.strip()
-    absolute = urljoin(base, raw) if raw.startswith("/") else (raw if _http_url(raw) else None)
+    absolute = urljoin(zxc_base, raw) if raw.startswith("/") else (
+        raw if _http_url(raw) else None
+    )
     parsed = urlsplit(absolute) if absolute else None
-    is_proxy = bool(parsed and parsed.hostname == urlsplit(base).hostname
-                    and parsed.path.rstrip("/") == "/api/stream/proxy")
+    is_zxc_proxy = bool(
+        parsed
+        and parsed.hostname == urlsplit(zxc_base).hostname
+        and parsed.path.rstrip("/") == "/api/stream/proxy"
+    )
     upstream = None
-    if is_proxy and parsed:
+    if is_zxc_proxy and parsed:
         values = parse_qs(parsed.query, keep_blank_values=True).get("url", [])
         candidate = values[0] if values else None
         if _http_url(candidate):
             upstream = candidate
+
+    resolver_proxy = (
+        resolver_proxy_url.strip()
+        if isinstance(resolver_proxy_url, str) and resolver_proxy_url.strip()
+        else None
+    )
+    if resolver_proxy and not _http_url(resolver_proxy):
+        resolver_proxy = None
+
+    header_names = {
+        str(key).lower()
+        for key, value in (headers or {}).items()
+        if value is not None
+    }
+    requires_proxy = bool(
+        header_names.intersection({"referer", "origin", "cookie", "user-agent"})
+    )
     candidates = []
-    if upstream:
-        candidates.append({"url": upstream, "kind": "direct"})
-    if absolute and _http_url(absolute):
-        candidates.append({"url": absolute, "kind": "proxy" if is_proxy else "direct"})
-    msa_proxy = build_proxy_url(upstream or absolute or raw, headers)
+    direct_url = upstream or absolute
+    if direct_url and _http_url(direct_url):
+        candidates.append({"url": direct_url, "kind": "direct"})
+    if absolute and _http_url(absolute) and is_zxc_proxy:
+        candidates.append({"url": absolute, "kind": "resolver_proxy"})
+    if resolver_proxy:
+        candidates.append({"url": resolver_proxy, "kind": "resolver_proxy"})
+    msa_proxy = build_proxy_url(direct_url or raw, headers)
     if msa_proxy:
         candidates.append({"url": msa_proxy, "kind": "msa_proxy"})
+
     unique, seen = [], set()
     for item in candidates:
         if item["url"] not in seen:
             seen.add(item["url"])
             unique.append(item)
+
+    # proxy_url is the common compatibility field. Keep the source-specific
+    # and MSA-generated URLs separately so clients can choose the right fallback.
+    proxy_url = resolver_proxy or (
+        absolute if is_zxc_proxy else msa_proxy
+    )
     return {
         "original_url": original,
-        "proxy_url": absolute if is_proxy or raw.startswith("/") else None,
+        "proxy_url": proxy_url,
+        "resolver_proxy_url": resolver_proxy or (absolute if is_zxc_proxy else None),
         "msa_proxy_url": msa_proxy,
         "upstream_url": upstream,
+        "requires_proxy": requires_proxy,
         "playback_candidates": unique,
-        "url_kind": "zxc_proxy" if is_proxy else ("direct" if _http_url(raw) else "unknown"),
+        "url_kind": "zxc_proxy" if is_zxc_proxy else (
+            "direct" if _http_url(raw) else "unknown"
+        ),
     }
 
 
@@ -195,9 +242,22 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     multi_langs = _language_values(item.get("multiLangs"))
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
+    resolver_proxy_url = _first(
+        item.get("proxy_url"), item.get("proxyUrl"), item.get("playback_proxy_url"),
+        metadata.get("proxy_url"), metadata.get("proxyUrl"),
+    )
+    url_details = describe_url(
+        url,
+        request_headers if isinstance(request_headers, dict) else None,
+        resolver_proxy_url,
+    )
     return {
         "url": url,
-        "url_details": describe_url(url, request_headers if isinstance(request_headers, dict) else None),
+        "url_details": url_details,
+        "proxy_url": url_details.get("proxy_url"),
+        "resolver_proxy_url": url_details.get("resolver_proxy_url"),
+        "msa_proxy_url": url_details.get("msa_proxy_url"),
+        "requires_proxy": url_details.get("requires_proxy", False),
         "quality": _first(
             infer_quality(
                 item.get("quality"), item.get("resolution"), item.get("height"),
