@@ -92,8 +92,8 @@ def test_x8rr_already_normalized_result_is_not_wrapped_again():
     normalized = _normalize_x8rr_result(request, result)
     assert len(normalized) == 1
     assert normalized[0]["id"] == "movies-x8rr-hexa"
-    assert normalized[0]["variants"] == []
-    assert normalized[0]["success"] is False
+    assert normalized[0]["variants"][0]["type"] == "hls"
+    assert normalized[0]["success"] is True
 
 
 
@@ -171,6 +171,23 @@ def test_x8rr_empty_stream_list_still_returns_resolver_entry():
     normalized = _normalize_x8rr_result(request, result)
     assert len(normalized) == 1
     assert normalized[0]["id"] == "vidlink"
+    assert normalized[0]["label"] == "VidLink"
+    assert normalized[0]["variants"] == []
+    assert normalized[0]["success"] is False
+
+
+
+def test_x8rr_already_normalized_unsupported_variant_is_filtered_but_resolver_remains():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "id": "movies-x8rr-vidlink",
+        "resolve_engine": "movies-x8rr",
+        "label": "VidLink",
+        "success": True,
+        "variants": [{"url": "https://media.example/one.mp4", "type": "mp4"}],
+    }
+    normalized = _normalize_x8rr_result(request, result)
+    assert len(normalized) == 1
     assert normalized[0]["label"] == "VidLink"
     assert normalized[0]["variants"] == []
     assert normalized[0]["success"] is False
