@@ -118,7 +118,12 @@ def _prioritize_catalogue(catalogue: dict) -> dict:
         1 for variant in catalogue["variants"]
         if variant.get("language_code") == "en" or "en" in (variant.get("multi_languages") or [])
     )
-    catalogue["status"] = "empty" if not results else (
+    catalogue["variants_with_subtitles"] = sum(
+        1 for variant in catalogue["variants"]
+        if (variant.get("language_code") == "en" or "en" in (variant.get("multi_languages") or []))
+        and variant.get("has_subtitles")
+    )
+    catalogue["status"] = "empty" if not catalogue["variants"] else (
         "ok" if catalogue["successful_resolvers"] == len(results) else "partial"
     )
     return catalogue
