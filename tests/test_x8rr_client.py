@@ -32,26 +32,34 @@ def test_external_x8rr_streams_are_grouped_and_headers_preserved():
 
 
 
-def test_x8rr_resolver_proxy_metadata_is_forwarded_to_msa():
-    proxy = "https://movies-x8rr.example/api/proxy?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8"
+def test_x8rr_provider_proxy_metadata_is_forwarded_without_creating_an_x8rr_proxy():
+    proxy = "https://vidrock.example/api/proxy?token=provider-token"
+    direct = "https://cdn.example/master.m3u8"
     events = streams_to_events([{
         "provider": "vidrock",
         "providerName": "VidRock",
-        "url": "https://cdn.example/master.m3u8",
+        "url": direct,
         "proxy_url": proxy,
         "requires_proxy": True,
         "headers": {"Referer": "https://vidrock.example/"},
     }])
     link = events[0]["result"]["links"][0]
+    assert link["url"] == direct
     assert link["proxy_url"] == proxy
-    assert link["resolver_proxy_url"] == proxy
+    assert link["provider_proxy_url"] == proxy
+    assert "resolver_proxy_url" not in link
     assert link["requires_proxy"] is True
     from app.normalizer import normalize_events
     from app.schemas import SourceRequest
     output = normalize_events(SourceRequest(tmdbId="128", mediaType="movie"), events)
     variant = output["results"][0]["variants"][0]
-    assert variant["resolver_proxy_url"] == proxy
-    assert variant["requires_proxy"] is True
+    assert variant["url"] == direct
+    assert variant["provider_proxy_url"] == proxy
+    assert variant["resolver_proxy_url"] is None
+    assert variant["url_details"]["playback_candidates"] == [
+        {"url": direct, "kind": "direct"},
+        {"url": proxy, "kind": "provider_proxy"},
+    ]
 
 def test_empty_x8rr_result_still_has_done_event():
     assert streams_to_events([]) == [{"type": "done", "total": 0}]
