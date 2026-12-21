@@ -69,17 +69,15 @@ def infer_media_type(url: Any, explicit: Any = None) -> str | None:
         except ValueError:
             pass
     value = str(explicit or "").strip().lower()
-    aliases = {"m3u8": "hls", "mpegurl": "hls", "application/vnd.apple.mpegurl": "hls",
-               "mpd": "dash", "mpeg-dash": "dash", "video/mp4": "mp4",
-               "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
-               "file": None, "video": None, "unknown": None, "auto": None}
+    aliases = {
+        "m3u8": "hls", "mpegurl": "hls", "application/vnd.apple.mpegurl": "hls",
+        "application/x-mpegurl": "hls", "mpd": "dash", "mpeg-dash": "dash",
+        "application/dash+xml": "dash", "video/mp4": "mp4",
+        "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
+        "file": None, "video": None, "unknown": None, "auto": None,
+    }
     if value in aliases:
         return aliases[value]
-    aliases.update({
-        "application/dash+xml": "dash",
-        "application/x-mpegurl": "hls",
-        "application/vnd.apple.mpegurl": "hls",
-    })
     if value in aliases:
         return aliases[value]
     return value if value in {"hls", "dash", "mp4", "m4v", "webm", "mkv"} else None
