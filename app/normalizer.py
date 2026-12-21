@@ -311,12 +311,12 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
     provider_proxy_url = _first(
-        item.get("provider_proxy_url"), item.get("proxy_url"),
-        item.get("proxyUrl"), item.get("playback_proxy_url"),
-        metadata.get("provider_proxy_url"), metadata.get("proxy_url"),
+        item.get("provider_proxy_url"), metadata.get("provider_proxy_url")
     )
     resolver_proxy_url = _first(
-        item.get("resolver_proxy_url"), metadata.get("resolver_proxy_url")
+        item.get("resolver_proxy_url"), item.get("proxy_url"),
+        item.get("proxyUrl"), item.get("playback_proxy_url"),
+        metadata.get("resolver_proxy_url"), metadata.get("proxy_url"),
     )
     requires_proxy = bool(
         item.get("requires_proxy") or item.get("proxy_required")
