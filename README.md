@@ -191,3 +191,22 @@ socket.onmessage = (message) => {
 For TV, use the TV episode route with TMDB ID, season and episode. The socket
 uses the same provider timeout setting as the HTTP aggregation flow:
 `SOURCE_PROVIDER_TIMEOUT_SECONDS`.
+
+
+## Signed direct/proxy playback fallback
+
+Every normalized HTTP(S) stream candidate now retains its direct URL and, when
+configured, receives an additional MSA-hosted proxy candidate. The player tries
+the direct URL first and can switch to the signed proxy URL without losing its
+source metadata or provider request headers. The signed proxy streams media
+bytes, forwards HTTP Range requests, follows upstream redirects, and rewrites
+HLS playlist, key, alternate-audio, subtitle and segment URLs so subsequent
+requests continue through the proxy. A proxy URL is signed by MSA and expires
+after 12 hours; it is not an unrestricted public URL fetch endpoint.
+
+Configure these Render environment variables on the MSA service:
+
+- `STREAM_PROXY_SECRET`: a long, random secret shared by all MSA instances. Keep it private and never commit it.
+- `STREAM_PROXY_BASE_URL`: the public HTTPS base URL of this MSA deployment (for example, `https://media-source-aggregator-1.onrender.com`). If omitted, `PUBLIC_BASE_URL` is used, then the documented deployment default.
+
+Without `STREAM_PROXY_SECRET`, the existing direct and provider-specific ZXC proxy candidates continue to work, but MSA does not advertise its own proxy candidate. No Vyla SDK relay is required: Vyla remains a URL-and-header resolver, and MSA owns the common proxy transport.
