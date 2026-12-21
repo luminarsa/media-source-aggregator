@@ -60,8 +60,15 @@ def streams_to_events(streams: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     language = language_name
 
             headers = stream.get("headers") if isinstance(stream.get("headers"), dict) else {}
+            resolver_proxy_url = (
+                stream.get("resolver_proxy_url") or stream.get("proxy_url")
+                or stream.get("proxyUrl") or stream.get("playback_proxy_url")
+            )
             link = {
                 "url": url,
+                **({"resolver_proxy_url": resolver_proxy_url, "proxy_url": resolver_proxy_url}
+                   if isinstance(resolver_proxy_url, str) and resolver_proxy_url.strip() else {}),
+                "requires_proxy": bool(stream.get("requires_proxy") or stream.get("proxy_required")),
                 "type": stream.get("type") or ("file" if re.search(r"\.(?:mp4|mkv|webm)(?:[?#]|$)", url, re.IGNORECASE) else "hls"),
                 "quality": quality,
                 "lang": language,
