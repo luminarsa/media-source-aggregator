@@ -121,7 +121,7 @@ def _rewrite_manifest(text: str, manifest_url: str, headers: dict[str, Any]) -> 
         child = build_proxy_url(absolute, headers) or absolute
         return match.group(1) + '"' + child + '"'
 
-    text = re.sub(r'(?i)(URI\\s*=\\s*)"([^"]+)"', rewrite_attribute, text)
+    text = re.sub(r'(?i)(URI\s*=\s*)"([^"]+)"', rewrite_attribute, text)
     lines = []
     for line in text.splitlines():
         stripped = line.strip()
@@ -129,7 +129,7 @@ def _rewrite_manifest(text: str, manifest_url: str, headers: dict[str, Any]) -> 
             child = build_proxy_url(urljoin(manifest_url, stripped), headers) or urljoin(manifest_url, stripped)
             line = line.replace(stripped, child)
         lines.append(line)
-    return "\\n".join(lines) + ("\\n" if text.endswith("\\n") else "")
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
 @router.get("/api/proxy/stream/{token}")
