@@ -3,7 +3,6 @@ from typing import Any
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from app.schemas import SourceRequest
-from app.proxy import build_proxy_url
 
 
 def _first(*values: Any) -> Any:
@@ -41,43 +40,49 @@ def _http_url(value: Any) -> bool:
 
 
 def describe_url(value: Any, headers: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Retain the exact URL and expose direct/proxy playback candidates."""
+    """Describe a source without ever creating an MSA-hosted media relay URL.
+
+    Recognized ZXC proxy wrappers are unwrapped to their upstream URL. If the
+    wrapper cannot be safely unwrapped, it is not advertised as playable.
+    """
     original = value if isinstance(value, str) else None
     if not original:
-        return {"original_url": original, "proxy_url": None, "upstream_url": None,
-                "playback_candidates": [], "url_kind": "missing"}
+        return {
+            "original_url": original,
+            "proxy_url": None,
+            "msa_proxy_url": None,
+            "upstream_url": None,
+            "playback_candidates": [],
+            "url_kind": "missing",
+        }
+
     base = os.getenv("ZXC_BASE_URL", "https://zxcstream-mirror.ai.studio").rstrip("/") + "/"
     raw = original.strip()
     absolute = urljoin(base, raw) if raw.startswith("/") else (raw if _http_url(raw) else None)
     parsed = urlsplit(absolute) if absolute else None
-    is_proxy = bool(parsed and parsed.hostname == urlsplit(base).hostname
-                    and parsed.path.rstrip("/") == "/api/stream/proxy")
+    is_zxc_wrapper = bool(
+        parsed
+        and parsed.hostname == urlsplit(base).hostname
+        and parsed.path.rstrip("/") == "/api/stream/proxy"
+    )
+
     upstream = None
-    if is_proxy and parsed:
+    if is_zxc_wrapper and parsed:
         values = parse_qs(parsed.query, keep_blank_values=True).get("url", [])
         candidate = values[0] if values else None
         if _http_url(candidate):
             upstream = candidate
-    candidates = []
-    if upstream:
-        candidates.append({"url": upstream, "kind": "direct"})
-    if absolute and _http_url(absolute):
-        candidates.append({"url": absolute, "kind": "proxy" if is_proxy else "direct"})
-    msa_proxy = build_proxy_url(upstream or absolute or raw, headers)
-    if msa_proxy:
-        candidates.append({"url": msa_proxy, "kind": "msa_proxy"})
-    unique, seen = [], set()
-    for item in candidates:
-        if item["url"] not in seen:
-            seen.add(item["url"])
-            unique.append(item)
+
+    direct_url = upstream or (absolute if absolute and not is_zxc_wrapper else None)
+    candidates = ([{"url": direct_url, "kind": "direct"}] if direct_url else [])
     return {
         "original_url": original,
-        "proxy_url": absolute if is_proxy or raw.startswith("/") else None,
-        "msa_proxy_url": msa_proxy,
+        # Kept as null for response compatibility. MSA never relays media.
+        "proxy_url": None,
+        "msa_proxy_url": None,
         "upstream_url": upstream,
-        "playback_candidates": unique,
-        "url_kind": "zxc_proxy" if is_proxy else ("direct" if _http_url(raw) else "unknown"),
+        "playback_candidates": candidates,
+        "url_kind": "direct" if direct_url else ("unplayable_proxy" if is_zxc_wrapper else "unknown"),
     }
 
 
@@ -87,8 +92,11 @@ def _normalize_track(item: Any, *, origin: str | None = None) -> Any:
     track = dict(item)
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     if url is not None:
-        track["url"] = url
-        track["url_details"] = describe_url(url)
+        url_details = describe_url(url)
+        track["url"] = url_details.get("upstream_url") or (
+            url if url_details.get("url_kind") != "unplayable_proxy" else None
+        )
+        track["url_details"] = url_details
     language = _first(
         item.get("language"), item.get("lang"), item.get("languageCode"),
         item.get("language_code"), item.get("langName"), item.get("name"),
@@ -195,9 +203,13 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     multi_langs = _language_values(item.get("multiLangs"))
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
+    url_details = describe_url(url, request_headers if isinstance(request_headers, dict) else None)
+    playable_url = url_details.get("upstream_url") or (
+        url if url_details.get("url_kind") != "unplayable_proxy" else None
+    )
     return {
-        "url": url,
-        "url_details": describe_url(url, request_headers if isinstance(request_headers, dict) else None),
+        "url": playable_url,
+        "url_details": url_details,
         "quality": _first(
             infer_quality(
                 item.get("quality"), item.get("resolution"), item.get("height"),
