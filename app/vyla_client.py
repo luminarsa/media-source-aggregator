@@ -99,6 +99,7 @@ def streams_to_events(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 ),
                 "subtitles": stream.get("subtitles") or [],
                 "request_headers": headers,
+                "proxy_url": stream.get("proxy_url") or stream.get("proxyUrl") or stream.get("playback_proxy_url"),
                 "source_provider": source_key,
                 "source_provider_name": server,
                 "source_provider_names": [server],
