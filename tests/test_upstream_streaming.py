@@ -157,3 +157,20 @@ def test_vyla_provider_is_retained_when_it_only_returns_unsupported_links():
     assert normalized[0]["label"] == "VidLink"
     assert normalized[0]["variants"] == []
     assert normalized[0]["success"] is False
+
+
+
+def test_x8rr_empty_stream_list_still_returns_resolver_entry():
+    request = SourceRequest(tmdbId="155", mediaType="movie")
+    result = {
+        "resolverId": "vidlink",
+        "label": "VidLink",
+        "streams": [],
+        "cached": True,
+    }
+    normalized = _normalize_x8rr_result(request, result)
+    assert len(normalized) == 1
+    assert normalized[0]["id"] == "vidlink"
+    assert normalized[0]["label"] == "VidLink"
+    assert normalized[0]["variants"] == []
+    assert normalized[0]["success"] is False
