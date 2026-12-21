@@ -271,6 +271,7 @@ def test_media_container_is_inferred_but_unsupported_provider_is_retained_empty(
     assert resolver["capabilities"]["formats"] == []
     assert output["total_resolvers"] == 1
     assert output["total_variants"] == 0
+    assert output["status"] == "empty"
 
 
 def test_only_hls_and_dash_links_survive_without_losing_provider_metadata():
@@ -300,6 +301,7 @@ def test_only_hls_and_dash_links_survive_without_losing_provider_metadata():
     assert resolver["variants"][0]["request_headers"]["Referer"] == "https://provider.example/"
     assert resolver["variants"][0]["provider_proxy_url"] == "https://provider.example/api/proxy?id=1"
     assert output["total_variants"] == 2
+    assert output["status"] == "ok"
     assert output["results"][0]["capabilities"]["formats"] == ["hls", "dash"]
 
 
