@@ -100,14 +100,6 @@ def _proxy_child(url: str, headers: dict[str, Any]) -> str:
 
 def _rewrite_manifest(text: str, manifest_url: str, headers: dict[str, Any]) -> str:
     # URI attributes cover keys, maps, alternate audio, subtitles and I-frame playlists.
-    def replace_attribute(match: re.Match[str]) -> str:
-        raw = match.group(2)
-        absolute = urljoin(manifest_url, raw)
-        return f'{match.group(1)}"{_proxy_child(absolute, headers)}"'
-
-    text = re.sub(r'(?i)(URI\s*=\s*)("[^"]+")', lambda m: replace_attribute(
-        re.match(r'(URI\s*=\s*)"(.*)"', m.group(0), re.I)
-    ) if False else m.group(0), text)
     # Use a direct callback to retain quoted attribute syntax.
     def attr(match: re.Match[str]) -> str:
         absolute = urljoin(manifest_url, match.group(2))
