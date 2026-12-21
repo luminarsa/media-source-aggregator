@@ -66,8 +66,10 @@ def test_subtitle_tracks_are_enriched_and_english_is_detected():
                        "language": "English"}]}]}}]
     output = normalize_events(request, events)
     variant = output["results"][0]["variants"][0]
+    assert variant["url"] == "https://cdn.example/master.m3u8"
     assert variant["url_details"]["upstream_url"] == "https://cdn.example/master.m3u8"
     assert variant["url_details"]["msa_proxy_url"] is None
+    assert variant["subtitles"][0]["url"] == "https://cdn.example/en.vtt"
     assert variant["language_code"] == "en"
     assert variant["subtitles"][0]["language_code"] == "en"
     assert variant["subtitles"][0]["url_details"]["upstream_url"] == "https://cdn.example/en.vtt"
