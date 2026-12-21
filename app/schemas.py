@@ -63,6 +63,7 @@ class Variant(BaseModel):
     url_details: dict[str, Any] = Field(default_factory=dict)
     quality: str | None = None
     type: str | None = None
+    codec: str | None = None
     language: str | None = None
     language_name: str | None = None
     audio_tracks: list[dict[str, Any]] = Field(default_factory=list)
