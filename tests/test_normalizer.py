@@ -249,22 +249,69 @@ def test_quality_inference_uses_filename_but_not_signed_expiry_query():
     ) is None
 
 
-def test_media_container_is_inferred_from_extension_not_generic_file_label():
+def test_media_container_is_inferred_but_unsupported_provider_is_retained_empty():
     request = SourceRequest(tmdbId="306520", mediaType="tv", season=1, episode=1)
     output = normalize_events(request, [{
         "type": "result",
-        "result": {"id": "vidlink", "success": True, "links": [{
-            "url": "https://cdn.example/episode.mp4?token=abc",
-            "type": "file", "lang": "HEVC", "quality": "480p",
+        "result": {
+            "id": "vidlink", "label": "VidLink", "success": True,
+            "metadata": {"provider": "VidLink", "resolverTag": "vidlink-main"},
+            "links": [{
+                "url": "https://cdn.example/episode.mp4?token=abc",
+                "type": "file", "lang": "HEVC", "quality": "480p",
+            }],
+        },
+    }])
+    resolver = output["results"][0]
+    assert resolver["id"] == "vidlink"
+    assert resolver["label"] == "VidLink"
+    assert resolver["metadata"]["metadata"]["provider"] == "VidLink"
+    assert resolver["success"] is False
+    assert resolver["variants"] == []
+    assert resolver["capabilities"]["formats"] == []
+    assert output["total_resolvers"] == 1
+    assert output["total_variants"] == 0
+
+
+def test_only_hls_and_dash_links_survive_without_losing_provider_metadata():
+    request = SourceRequest(tmdbId="306520", mediaType="tv", season=1, episode=1)
+    output = normalize_events(request, [{
+        "type": "result",
+        "result": {
+            "id": "vidlink", "label": "VidLink", "resolveEngine": "vidlink",
+            "success": True, "metadata": {"provider": "VidLink"},
+            "links": [
+                {"url": "https://cdn.example/master.m3u8", "quality": "1080p",
+                 "headers": {"Referer": "https://provider.example/"},
+                 "proxy_url": "https://provider.example/api/proxy?id=1"},
+                {"url": "https://cdn.example/manifest.mpd", "quality": "720p",
+                 "type": "application/dash+xml"},
+                {"url": "https://cdn.example/video.mp4", "type": "mp4"},
+                {"url": "https://cdn.example/video.m4v", "type": "m4v"},
+                {"url": "https://cdn.example/video.webm", "type": "webm"},
+                {"url": "https://cdn.example/video.mkv", "type": "mkv"},
+            ],
+        },
+    }])
+    resolver = output["results"][0]
+    assert resolver["id"] == "vidlink"
+    assert resolver["metadata"]["metadata"]["provider"] == "VidLink"
+    assert [variant["type"] for variant in resolver["variants"]] == ["hls", "dash"]
+    assert resolver["variants"][0]["request_headers"]["Referer"] == "https://provider.example/"
+    assert resolver["variants"][0]["provider_proxy_url"] == "https://provider.example/api/proxy?id=1"
+    assert output["total_variants"] == 2
+    assert output["results"][0]["capabilities"]["formats"] == ["hls", "dash"]
+
+
+def test_hls_or_dash_format_is_detected_inside_zxc_proxy_url():
+    request = SourceRequest(tmdbId="128", mediaType="movie")
+    output = normalize_events(request, [{
+        "type": "result",
+        "result": {"id": "zxc-proxy", "success": True, "links": [{
+            "url": "/api/stream/proxy?url=https%3A%2F%2Fcdn.example%2Fmanifest.mpd",
         }]},
     }])
-    variant = output["results"][0]["variants"][0]
-    assert variant["type"] == "mp4"
-    assert variant["codec"] == "HEVC"
-    assert variant["language"] is None
-    assert variant["language_code"] is None
-    assert output["results"][0]["capabilities"]["formats"] == ["mp4"]
-    assert output["results"][0]["capabilities"]["languages"] == []
+    assert output["results"][0]["variants"][0]["type"] == "dash"
 
 
 def test_m4v_webm_and_mkv_extensions_are_not_mislabelled():
