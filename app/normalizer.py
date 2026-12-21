@@ -110,7 +110,8 @@ def filter_normalized_result(result: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(item, dict) or not is_supported_media_variant(item):
             continue
         variant = dict(item)
-        variant.setdefault("type", media_variant_type(variant))
+        if not variant.get("type"):
+            variant["type"] = media_variant_type(variant)
         variants.append(variant)
     filtered["variants"] = variants
     filtered["success"] = bool(variants) and bool(filtered.get("success", True))
