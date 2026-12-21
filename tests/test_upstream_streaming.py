@@ -170,7 +170,7 @@ def test_x8rr_empty_stream_list_still_returns_resolver_entry():
     }
     normalized = _normalize_x8rr_result(request, result)
     assert len(normalized) == 1
-    assert normalized[0]["id"] == "vidlink"
+    assert normalized[0]["id"] == "movies-x8rr-vidlink"
     assert normalized[0]["label"] == "VidLink"
     assert normalized[0]["variants"] == []
     assert normalized[0]["success"] is False
