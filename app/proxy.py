@@ -1,17 +1,19 @@
-"""Signed, same-origin relay for provider media URLs.
+"""Signed same-origin media relay for provider URLs.
 
-The proxy is intentionally not an open proxy: only URLs and request headers
-signed by this MSA instance can be fetched. HLS child playlists, keys and
-segments are re-signed and routed through the same endpoint.
+Only URLs signed by this MSA instance can be fetched. HLS child playlists,
+keys, alternate tracks and segments are re-signed and routed through MSA.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
+import socket
 import time
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -19,7 +21,6 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
-from starlette.background import BackgroundTask
 
 router = APIRouter()
 _HOP_HEADERS = {
@@ -29,8 +30,7 @@ _HOP_HEADERS = {
 
 
 def _secret() -> bytes:
-    value = os.getenv("STREAM_PROXY_SECRET", "")
-    return value.encode("utf-8") if value else b""
+    return os.getenv("STREAM_PROXY_SECRET", "").encode("utf-8")
 
 
 def _encode(payload: dict[str, Any]) -> str:
@@ -61,14 +61,14 @@ def _decode(token: str) -> dict[str, Any]:
         if not isinstance(headers, dict):
             headers = {}
         return {"url": target, "headers": headers}
-    except HTTPException:
-        raise
     except Exception as exc:
+        if isinstance(exc, HTTPException):
+            raise
         raise HTTPException(403, "Invalid or expired stream proxy token") from exc
 
 
 def build_proxy_url(url: str, headers: dict[str, Any] | None = None) -> str | None:
-    """Create a signed proxy URL for a provider URL; returns None until configured."""
+    """Create a signed proxy URL. Returns None when proxy configuration is absent."""
     secret = _secret()
     if not secret or not isinstance(url, str):
         return None
@@ -85,45 +85,62 @@ def build_proxy_url(url: str, headers: dict[str, Any] | None = None) -> str | No
     payload = {"url": url, "headers": clean_headers, "exp": int(time.time()) + 43200}
     encoded = _encode(payload)
     signature = hmac.new(secret, encoded.encode(), hashlib.sha256).hexdigest()
-    token = encoded + "." + signature
     base = (
         os.getenv("STREAM_PROXY_BASE_URL")
         or os.getenv("PUBLIC_BASE_URL")
         or "https://media-source-aggregator-1.onrender.com"
     ).rstrip("/")
-    return f"{base}/api/proxy/stream/{token}"
+    return f"{base}/api/proxy/stream/{encoded}.{signature}"
 
 
-def _proxy_child(url: str, headers: dict[str, Any]) -> str:
-    return build_proxy_url(url, headers) or url
+async def _assert_public_url(url: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(403, "Proxy target must be an HTTP(S) URL")
+    try:
+        literal = ipaddress.ip_address(parsed.hostname)
+        addresses = [literal]
+    except ValueError:
+        try:
+            loop = asyncio.get_running_loop()
+            records = await loop.getaddrinfo(
+                parsed.hostname,
+                parsed.port or (443 if parsed.scheme == "https" else 80),
+                type=socket.SOCK_STREAM,
+            )
+            addresses = [ipaddress.ip_address(record[4][0]) for record in records]
+        except Exception as exc:
+            raise HTTPException(502, "Could not resolve upstream stream host") from exc
+    if not addresses or any(not address.is_global for address in addresses):
+        raise HTTPException(403, "Private or reserved proxy destinations are blocked")
 
 
 def _rewrite_manifest(text: str, manifest_url: str, headers: dict[str, Any]) -> str:
-    # URI attributes cover keys, maps, alternate audio, subtitles and I-frame playlists.
-    # Use a direct callback to retain quoted attribute syntax.
-    def attr(match: re.Match[str]) -> str:
+    def rewrite_attribute(match: re.Match[str]) -> str:
         absolute = urljoin(manifest_url, match.group(2))
-        return match.group(1) + '"' + _proxy_child(absolute, headers) + '"'
-    text = re.sub(r'(?i)(URI\s*=\s*)"([^"]+)"', attr, text)
+        child = build_proxy_url(absolute, headers) or absolute
+        return match.group(1) + '"' + child + '"'
 
+    text = re.sub(r'(?i)(URI\\s*=\\s*)"([^"]+)"', rewrite_attribute, text)
     lines = []
     for line in text.splitlines():
         stripped = line.strip()
         if stripped and not stripped.startswith("#") and not stripped.startswith("data:"):
-            line = line.replace(stripped, _proxy_child(urljoin(manifest_url, stripped), headers))
+            child = build_proxy_url(urljoin(manifest_url, stripped), headers) or urljoin(manifest_url, stripped)
+            line = line.replace(stripped, child)
         lines.append(line)
-    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return "\\n".join(lines) + ("\\n" if text.endswith("\\n") else "")
 
 
-@router.api_route("/api/proxy/stream/{token}", methods=["GET"])
+@router.get("/api/proxy/stream/{token}")
 async def proxy_stream(token: str, request: Request):
     payload = _decode(token)
     target = payload["url"]
     provider_headers = payload["headers"]
     outgoing = {
-        str(k): str(v) for k, v in provider_headers.items()
-        if str(k).lower() not in _HOP_HEADERS
-        and not str(k).lower().startswith(("sec-", "proxy-"))
+        str(key): str(value) for key, value in provider_headers.items()
+        if str(key).lower() not in _HOP_HEADERS
+        and not str(key).lower().startswith(("sec-", "proxy-"))
     }
     for name in ("range", "if-range"):
         if request.headers.get(name):
@@ -131,12 +148,31 @@ async def proxy_stream(token: str, request: Request):
     outgoing.setdefault("user-agent", "Mozilla/5.0 (compatible; LuminaStreamProxy/1.0)")
 
     client = httpx.AsyncClient(
-        follow_redirects=True,
+        follow_redirects=False,
         timeout=httpx.Timeout(connect=12, read=None, write=20, pool=12),
     )
     try:
-        upstream_request = client.build_request("GET", target, headers=outgoing)
-        upstream = await client.send(upstream_request, stream=True)
+        upstream = None
+        for redirect_count in range(6):
+            await _assert_public_url(target)
+            upstream_request = client.build_request("GET", target, headers=outgoing)
+            upstream = await client.send(upstream_request, stream=True)
+            if upstream.status_code not in {301, 302, 303, 307, 308}:
+                break
+            location = upstream.headers.get("location")
+            await upstream.aclose()
+            if not location or redirect_count == 5:
+                raise HTTPException(502, "Upstream stream redirect limit exceeded")
+            next_target = urljoin(target, location)
+            if urlsplit(next_target).netloc != urlsplit(target).netloc:
+                outgoing.pop("authorization", None)
+                outgoing.pop("Authorization", None)
+                outgoing.pop("cookie", None)
+                outgoing.pop("Cookie", None)
+            target = next_target
+        if upstream is None:
+            raise HTTPException(502, "Upstream stream did not respond")
+
         if upstream.status_code >= 400:
             body = (await upstream.aread())[:1024]
             status = upstream.status_code
@@ -149,10 +185,7 @@ async def proxy_stream(token: str, request: Request):
             )
 
         content_type = upstream.headers.get("content-type", "").lower()
-        is_manifest = (
-            "mpegurl" in content_type
-            or urlsplit(str(upstream.url)).path.lower().endswith(".m3u8")
-        )
+        is_manifest = "mpegurl" in content_type or urlsplit(str(upstream.url)).path.lower().endswith(".m3u8")
         if is_manifest:
             body = await upstream.aread()
             await upstream.aclose()
@@ -194,7 +227,6 @@ async def proxy_stream(token: str, request: Request):
             status_code=upstream.status_code,
             headers=response_headers,
             media_type=None,
-            background=BackgroundTask(upstream.aclose),
         )
     except HTTPException:
         await client.aclose()
