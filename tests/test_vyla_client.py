@@ -72,12 +72,11 @@ def test_vyla_sources_are_grouped_as_individual_msa_resolvers():
     request = SourceRequest(tmdbId="155", mediaType="movie")
     output = normalize_events(request, events)
     hub = next(item for item in output["results"] if item["upstream_id"] == "4khdhub")
-    direct = hub["variants"][0]
-    assert direct["quality"] == "2160p"
-    assert direct["language"] == "English"
-    assert set(direct["multi_languages"]) == {"en", "hi", "ta"}
-    assert direct["metadata"]["request_headers"]["Referer"] == "https://4khdhub.example/"
-    assert direct["metadata"]["languageSource"] == "label"
+    # The resolver is retained, but its MKV and opaque intermediate links
+    # are not exposed as playable variants during the temporary format lock.
+    assert hub["label"] == "4KHDHub"
+    assert hub["variants"] == []
+    assert hub["success"] is False
 
     movies = next(item for item in output["results"] if item["upstream_id"] == "4movies")
     hindi = movies["variants"][0]
@@ -141,14 +140,10 @@ def test_vyla_does_not_invent_proxy_when_source_only_returns_direct_url_and_head
     assert "provider_proxy_url" not in link
     assert "resolver_proxy_url" not in link
     output = normalize_events(SourceRequest(tmdbId="155", mediaType="movie"), events)
-    variant = output["results"][0]["variants"][0]
-    assert variant["url"] == direct
-    assert variant["proxy_url"] is None
-    assert variant["provider_proxy_url"] is None
-    assert variant["resolver_proxy_url"] is None
-    assert variant["url_details"]["playback_candidates"] == [
-        {"url": direct, "kind": "direct"}
-    ]
+    resolver = output["results"][0]
+    assert resolver["label"] == "FusionMovies"
+    assert resolver["variants"] == []
+    assert resolver["success"] is False
 
 def test_vyla_does_not_drop_candidates_with_empty_headers_or_intermediate_urls():
     events = streams_to_events([{
