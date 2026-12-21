@@ -48,6 +48,7 @@ def test_vyla_resolver_is_normalized_individually():
             "language": "English",
             "type": "hls",
             "headers": {"Referer": "https://provider.example/"},
+            "proxy_url": "https://vyla.example.test/proxy/stream-one",
         }],
     }
 
@@ -57,6 +58,7 @@ def test_vyla_resolver_is_normalized_individually():
     assert normalized[0]["id"] == "vyla-resolver-one"
     assert normalized[0]["variants"][0]["url"] == "https://media.example/one.m3u8"
     assert normalized[0]["variants"][0]["quality"] == "1080p"
+    assert normalized[0]["variants"][0]["url_details"]["resolver_proxy_url"] == "https://vyla.example.test/proxy/stream-one"
 
 
 def test_x8rr_resolver_streams_are_normalized_individually():
@@ -69,6 +71,7 @@ def test_x8rr_resolver_streams_are_normalized_individually():
             "provider": "hexa",
             "providerName": "Hexa Alpha",
             "quality": "2160p",
+            "proxy_url": "https://x8rr.example.test/api/proxy?url=encoded",
         }],
     }
 
@@ -78,6 +81,7 @@ def test_x8rr_resolver_streams_are_normalized_individually():
     assert normalized[0]["id"] == "movies-x8rr-hexa"
     assert normalized[0]["variants"][0]["url"] == "https://media.example/hexa.m3u8"
     assert normalized[0]["variants"][0]["quality"] == "2160p"
+    assert normalized[0]["variants"][0]["url_details"]["resolver_proxy_url"] == "https://x8rr.example.test/api/proxy?url=encoded"
 
 
 def test_x8rr_already_normalized_result_is_not_wrapped_again():
