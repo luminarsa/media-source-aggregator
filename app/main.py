@@ -201,7 +201,7 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
     successful = sum(1 for resolver in results if resolver.get("success"))
 
     return {
-        "status": "empty" if not results else (
+        "status": "empty" if not variants else (
             "ok" if successful == len(results) else "partial"
         ),
         "request": catalogues[0].get("request", {}) if catalogues else {},
