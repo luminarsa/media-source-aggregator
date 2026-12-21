@@ -31,6 +31,28 @@ def test_external_x8rr_streams_are_grouped_and_headers_preserved():
     assert events[-1] == {"type": "done", "total": 2}
 
 
+
+def test_x8rr_resolver_proxy_metadata_is_forwarded_to_msa():
+    proxy = "https://movies-x8rr.example/api/proxy?url=https%3A%2F%2Fcdn.example%2Fmaster.m3u8"
+    events = streams_to_events([{
+        "provider": "vidrock",
+        "providerName": "VidRock",
+        "url": "https://cdn.example/master.m3u8",
+        "proxy_url": proxy,
+        "requires_proxy": True,
+        "headers": {"Referer": "https://vidrock.example/"},
+    }])
+    link = events[0]["result"]["links"][0]
+    assert link["proxy_url"] == proxy
+    assert link["resolver_proxy_url"] == proxy
+    assert link["requires_proxy"] is True
+    from app.normalizer import normalize_events
+    from app.schemas import SourceRequest
+    output = normalize_events(SourceRequest(tmdbId="128", mediaType="movie"), events)
+    variant = output["results"][0]["variants"][0]
+    assert variant["resolver_proxy_url"] == proxy
+    assert variant["requires_proxy"] is True
+
 def test_empty_x8rr_result_still_has_done_event():
     assert streams_to_events([]) == [{"type": "done", "total": 0}]
 
