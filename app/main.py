@@ -74,6 +74,17 @@ def _quality_rank(value: object) -> int:
     return int(match.group(1)) if match else 0
 
 
+def _vyla_resolver_priority(resolver: dict) -> int:
+    """Give Vyla CNO and HDHub first position without reordering other providers."""
+    if str(resolver.get("resolve_engine") or "").lower() != "vyla-sdk":
+        return 2
+    upstream_id = str(resolver.get("upstream_id") or "").strip().lower()
+    if not upstream_id:
+        metadata = resolver.get("metadata") or {}
+        upstream_id = str(metadata.get("provider_source") or "").strip().lower()
+    return {"cno": 0, "hdhub": 1}.get(upstream_id, 2)
+
+
 def _merge_catalogues(catalogues: list[dict]) -> dict:
     """Combine provider catalogues while retaining the existing response schema."""
     results = []
@@ -113,20 +124,29 @@ def _merge_catalogues(catalogues: list[dict]) -> dict:
             reverse=True,
         )
     results.sort(
-        key=lambda resolver: max(
-            (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
-            default=0,
-        ),
-        reverse=True,
+        key=lambda resolver: (
+            _vyla_resolver_priority(resolver),
+            -max(
+                (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
+                default=0,
+            ),
+        )
     )
-    variants = [
-        variant
-        for resolver in results
-        for variant in (resolver.get("variants") or [])
-    ]
+    variant_priorities = {}
+    variants = []
+    for resolver in results:
+        priority = _vyla_resolver_priority(resolver)
+        for variant in resolver.get("variants") or []:
+            variants.append(variant)
+            variant_priorities[id(variant)] = priority
     # Also expose one globally ordered stream list while retaining the
     # resolver-nested schema for existing clients.
-    variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
+    variants.sort(
+        key=lambda variant: (
+            variant_priorities.get(id(variant), 2),
+            -_quality_rank(variant.get("quality")),
+        )
+    )
     english_variants = [
         variant for variant in variants
         if variant.get("language_code") == "en"
