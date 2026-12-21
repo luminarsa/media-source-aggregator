@@ -211,9 +211,7 @@ def test_quality_inference_uses_filename_but_not_signed_expiry_query():
     ) is None
 
 
-def test_resolver_proxy_url_and_msa_proxy_are_exposed_as_playback_candidates(monkeypatch):
-    monkeypatch.setenv("STREAM_PROXY_SECRET", "test-secret")
-    monkeypatch.setenv("STREAM_PROXY_BASE_URL", "https://msa.example.test")
+def test_resolver_proxy_url_is_exposed_without_any_msa_proxy_candidate():
     request = SourceRequest(tmdbId="128", mediaType="movie")
     events = [{
         "type": "result",
@@ -236,7 +234,9 @@ def test_resolver_proxy_url_and_msa_proxy_are_exposed_as_playback_candidates(mon
     assert details["resolver_proxy_url"] == "https://resolver.example.test/proxy?source=abc"
     assert details["proxy_url"] == details["resolver_proxy_url"]
     assert details["requires_proxy"] is True
-    assert details["msa_proxy_url"].startswith("https://msa.example.test/api/proxy/stream/")
+    assert "msa_proxy_url" not in details
+    assert all(candidate["kind"] != "msa_proxy" for candidate in details["playback_candidates"])
     assert {candidate["kind"] for candidate in details["playback_candidates"]} == {
-        "direct", "resolver_proxy", "msa_proxy"
+        "direct", "resolver_proxy"
     }
+
