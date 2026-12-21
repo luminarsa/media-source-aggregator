@@ -17,6 +17,9 @@ def _language_code(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     value = value.strip().lower().replace("_", "-")
+    # Codec/container labels are not spoken languages.
+    if value in {"hevc", "h265", "h.265", "avc", "h264", "h.264", "x265", "x264", "av1", "vp9", "vp8", "aac", "ac3", "eac3", "opus", "flac"}:
+        return None
     aliases = {
         "english": "en", "eng": "en", "en-us": "en", "en-gb": "en",
         "spanish": "es", "french": "fr", "german": "de", "deutsch": "de",
@@ -37,6 +40,41 @@ def _http_url(value: Any) -> bool:
         return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
     except ValueError:
         return False
+
+_MEDIA_EXTENSIONS = {
+    ".m3u8": "hls", ".mpd": "dash", ".mp4": "mp4",
+    ".m4v": "m4v", ".webm": "webm", ".mkv": "mkv",
+}
+
+
+def infer_media_type(url: Any, explicit: Any = None) -> str | None:
+    """Infer the actual container/protocol from a URL before trusting generic labels."""
+    if isinstance(url, str) and url.strip():
+        try:
+            path = urlsplit(url.strip()).path.lower()
+            for extension, media_type in _MEDIA_EXTENSIONS.items():
+                if path.endswith(extension):
+                    return media_type
+        except ValueError:
+            pass
+    value = str(explicit or "").strip().lower()
+    aliases = {"m3u8": "hls", "mpegurl": "hls", "application/vnd.apple.mpegurl": "hls",
+               "mpd": "dash", "mpeg-dash": "dash", "video/mp4": "mp4",
+               "video/x-m4v": "m4v", "video/webm": "webm", "video/x-matroska": "mkv",
+               "file": None, "video": None, "unknown": None, "auto": None}
+    if value in aliases:
+        return aliases[value]
+    return value if value in {"hls", "dash", "mp4", "m4v", "webm", "mkv"} else None
+
+
+def _is_obvious_non_media_url(url: Any) -> bool:
+    if not isinstance(url, str):
+        return False
+    try:
+        path = urlsplit(url).path.lower().rstrip("/")
+    except ValueError:
+        return False
+    return any(path.endswith(marker) for marker in ("/slowdown", "/captcha", "/blocked", "/access-denied"))
 
 
 def describe_url(
@@ -254,6 +292,11 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
         requires_proxy,
     )
     playable_url = url_details.get("upstream_url") or url
+    codec = _first(item.get("codec"), item.get("video_codec"), item.get("videoCodec"))
+    if not codec and isinstance(language, str) and language.strip().lower() in {"hevc", "h265", "h.265", "avc", "h264", "h.264", "av1", "vp9"}:
+        codec = language.strip()
+        language = None
+    media_type = infer_media_type(url, item.get("type"))
     return {
         "url": playable_url,
         "proxy_url": url_details.get("proxy_url"),
@@ -272,7 +315,8 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
             item.get("quality"), item.get("resolution"), item.get("height"),
             item.get("video_quality"),
         ),
-        "type": item.get("type"),
+        "type": media_type,
+        "codec": codec,
         "language": language,
         "language_name": _first(item.get("langName"), item.get("languageName")),
         "language_code": _language_code(language),
@@ -301,12 +345,15 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
     variants = [
         _variant(x, subtitles)
         for x in _as_list(raw.get("links")) if isinstance(x, dict)
+        and not _is_obvious_non_media_url(_first(x.get("url"), x.get("link"), x.get("file"), x.get("src")))
     ]
     if _first(raw.get("link"), raw.get("url")) and not variants:
-        variants = [_variant(raw, subtitles)]
+        if not _is_obvious_non_media_url(_first(raw.get("link"), raw.get("url"))):
+            variants = [_variant(raw, subtitles)]
     variants.extend(
         _variant(x, subtitles)
         for x in _as_list(raw.get("sources")) if isinstance(x, dict)
+        and not _is_obvious_non_media_url(_first(x.get("url"), x.get("link"), x.get("file"), x.get("src")))
     )
     variants.sort(key=lambda variant: _quality_rank(variant.get("quality")), reverse=True)
     dubs = [
@@ -342,7 +389,7 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
         "success": bool(raw.get("success", bool(variants))),
         "error": _first(raw.get("error"), raw.get("message")),
         "format": raw.get("type", raw.get("typeName")),
-        "variants": variants,
+        "variants": [v for v in variants if not _is_obvious_non_media_url(v.get("url"))],
         "subtitles": subtitles,
         "dubs": dubs,
         "capabilities": {
