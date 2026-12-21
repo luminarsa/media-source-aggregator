@@ -125,6 +125,31 @@ def _normalize_x8rr_result(request: SourceRequest, result: Any) -> list[dict[str
             result.get("resolverId") or result.get("resolver_id")
             or result.get("id") or result.get("provider")
         )
+        if not streams:
+            # Preserve the resolver/provider entry even when the upstream
+            # explicitly reports no streams for it.
+            empty_result = {
+                "id": str(resolver_id or "movies-x8rr-empty"),
+                "upstreamId": str(resolver_id or "movies-x8rr"),
+                "resolveEngine": "movies-x8rr",
+                "engineTag": "X8RR",
+                "label": result.get("label") or result.get("resolverName") or str(resolver_id or "Movies-X8RR"),
+                "success": False,
+                "links": [],
+                "metadata": {
+                    key: value for key, value in result.items()
+                    if key not in {"streams", "links", "sources"}
+                },
+            }
+            normalized = normalize_events(request, [{
+                "type": "result", "result": empty_result,
+            }])
+            return normalized.get("results") or []
+
+        resolver_id = (
+            result.get("resolverId") or result.get("resolver_id")
+            or result.get("id") or result.get("provider")
+        )
         prepared = []
         for stream in streams:
             if not isinstance(stream, dict):
