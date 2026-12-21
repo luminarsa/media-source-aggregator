@@ -247,3 +247,41 @@ def test_quality_inference_uses_filename_but_not_signed_expiry_query():
     assert infer_quality(
         "https://cdn.example/master.m3u8?Expires=1796672868"
     ) is None
+
+
+def test_media_container_is_inferred_from_extension_not_generic_file_label():
+    request = SourceRequest(tmdbId="306520", mediaType="tv", season=1, episode=1)
+    output = normalize_events(request, [{
+        "type": "result",
+        "result": {"id": "vidlink", "success": True, "links": [{
+            "url": "https://cdn.example/episode.mp4?token=abc",
+            "type": "file", "lang": "HEVC", "quality": "480p",
+        }]},
+    }])
+    variant = output["results"][0]["variants"][0]
+    assert variant["type"] == "mp4"
+    assert variant["codec"] == "HEVC"
+    assert variant["language"] is None
+    assert variant["language_code"] is None
+    assert output["results"][0]["capabilities"]["formats"] == ["mp4"]
+    assert output["results"][0]["capabilities"]["languages"] == []
+
+
+def test_m4v_webm_and_mkv_extensions_are_not_mislabelled():
+    from app.normalizer import infer_media_type
+    assert infer_media_type("https://cdn.example/movie.m4v?token=1", "file") == "m4v"
+    assert infer_media_type("https://cdn.example/movie.webm", "mp4") == "webm"
+    assert infer_media_type("https://cdn.example/movie.mkv", "mp4") == "mkv"
+
+
+def test_obvious_non_media_slowdown_endpoint_is_rejected():
+    request = SourceRequest(tmdbId="306520", mediaType="tv", season=1, episode=1)
+    output = normalize_events(request, [{
+        "type": "result",
+        "result": {"id": "spam", "success": True, "links": [{
+            "url": "https://st.111477.xyz/slowdown", "type": "mp4",
+        }]},
+    }])
+    assert output["results"][0]["success"] is False
+    assert output["results"][0]["variants"] == []
+    assert output["total_variants"] == 0
