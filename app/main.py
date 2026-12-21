@@ -85,6 +85,31 @@ def _vyla_resolver_priority(resolver: dict) -> int:
     return {"cno": 0, "hdhub": 1}.get(upstream_id, 2)
 
 
+def _prioritize_catalogue(catalogue: dict) -> dict:
+    """Apply Vyla resolver priority to freshly resolved and cached catalogues."""
+    results = catalogue.get("results") or []
+    results.sort(
+        key=lambda resolver: (
+            _vyla_resolver_priority(resolver),
+            -max(
+                (_quality_rank(variant.get("quality")) for variant in resolver.get("variants", [])),
+                default=0,
+            ),
+        )
+    )
+    prioritized_variants = []
+    for resolver in results:
+        priority = _vyla_resolver_priority(resolver)
+        for variant in resolver.get("variants") or []:
+            prioritized_variants.append((priority, variant))
+    prioritized_variants.sort(
+        key=lambda item: (item[0], -_quality_rank(item[1].get("quality")))
+    )
+    catalogue["results"] = results
+    catalogue["variants"] = [variant for _, variant in prioritized_variants]
+    return catalogue
+
+
 def _merge_catalogues(catalogues: list[dict]) -> dict:
     """Combine provider catalogues while retaining the existing response schema."""
     results = []
@@ -317,7 +342,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
     cached = None if force_refresh else await cache.get_fresh(key)
     if cached is not None:
         logger.info("source_cache_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-        return cached
+        return _prioritize_catalogue(cached)
 
     stale = None if force_refresh else await cache.get_stale(key)
     if stale is not None:
@@ -327,13 +352,13 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
             request.tmdb_id,
         )
         _schedule_refresh(request, key)
-        return stale
+        return _prioritize_catalogue(stale)
 
     async with _lock_for(key):
         cached = None if force_refresh else await cache.get_fresh(key)
         if cached is not None:
             logger.info("source_cache_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-            return cached
+            return _prioritize_catalogue(cached)
 
         token = await cache.acquire_lock(key)
         if token is None:
@@ -346,7 +371,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
                 cached = None if force_refresh else await cache.get_fresh(key)
                 if cached is not None:
                     logger.info("source_cache_distributed_coalesced_hit media=%s tmdb=%s", request.media_type, request.tmdb_id)
-                    return cached
+                    return _prioritize_catalogue(cached)
 
             # Reuse a stale catalogue rather than making a user wait behind a
             # different worker's upstream race. If there is no stale value,
@@ -358,7 +383,7 @@ async def _get_sources(request: SourceRequest, force_refresh: bool = False) -> d
                     request.media_type, request.tmdb_id,
                     round((time.perf_counter() - wait_started) * 1000),
                 )
-                return stale
+                return _prioritize_catalogue(stale)
             logger.warning(
                 "source_cache_lock_wait_expired media=%s tmdb=%s waited_ms=%s; resolving without distributed lock",
                 request.media_type, request.tmdb_id,
