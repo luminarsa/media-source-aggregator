@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.normalizer import normalize_events
+from app.normalizer import filter_normalized_result, normalize_events
 from app.schemas import SourceRequest
 from app.vyla_client import streams_to_events as vyla_streams_to_events
 from app.x8rr_client import streams_to_events as x8rr_streams_to_events
@@ -110,7 +110,7 @@ def _normalize_x8rr_result(request: SourceRequest, result: Any) -> list[dict[str
     if isinstance(result.get("result"), dict):
         result = result["result"]
     if _already_normalized(result):
-        return [result]
+        return [filter_normalized_result(result)]
 
     # Some upstream builds emit the MSA-like resolver shape with links.
     if isinstance(result.get("links"), list):
