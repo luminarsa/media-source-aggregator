@@ -128,9 +128,14 @@ def _normalize_x8rr_result(request: SourceRequest, result: Any) -> list[dict[str
         if not streams:
             # Preserve the resolver/provider entry even when the upstream
             # explicitly reports no streams for it.
+            source_id = str(resolver_id or "empty")
+            resolver_id = (
+                source_id if source_id.startswith("movies-x8rr-")
+                else f"movies-x8rr-{source_id}"
+            )
             empty_result = {
-                "id": str(resolver_id or "movies-x8rr-empty"),
-                "upstreamId": str(resolver_id or "movies-x8rr"),
+                "id": resolver_id,
+                "upstreamId": source_id,
                 "resolveEngine": "movies-x8rr",
                 "engineTag": "X8RR",
                 "label": result.get("label") or result.get("resolverName") or str(resolver_id or "Movies-X8RR"),
