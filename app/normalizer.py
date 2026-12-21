@@ -386,7 +386,7 @@ def normalize_result(raw: dict[str, Any]) -> dict[str, Any]:
         "resolve_engine": raw.get("resolveEngine"),
         "engine_tag": raw.get("engineTag"),
         "label": raw.get("label"),
-        "success": bool(raw.get("success", bool(variants))),
+        "success": bool(variants) and bool(raw.get("success", True)),
         "error": _first(raw.get("error"), raw.get("message")),
         "format": raw.get("type", raw.get("typeName")),
         "variants": [v for v in variants if not _is_obvious_non_media_url(v.get("url"))],
