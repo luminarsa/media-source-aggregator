@@ -42,27 +42,23 @@ def test_one_provider_failure_does_not_discard_other_provider_results(monkeypatc
         cache_writes.append((key, value))
 
     monkeypatch.setattr(main, "fetch_zxc_sources", failed_zxc)
-    async def working_vidstuck(_request):
-        return _catalogue("vidstuck")
-
     async def working_vyla(_request):
         return _catalogue("vyla-sdk")
 
     monkeypatch.setattr(main, "fetch_x8rr_sources", working_x8rr)
-    monkeypatch.setattr(main, "fetch_vidstuck_sources", working_vidstuck)
     monkeypatch.setattr(main, "fetch_vyla_sources", working_vyla)
     monkeypatch.setattr(main.cache, "set_value", record_cache_write)
 
     result = asyncio.run(main._resolve_and_cache(request, "movie:1584720"))
 
-    assert result["successful_resolvers"] == 3
-    assert result["total_variants"] == 3
+    assert result["successful_resolvers"] == 2
+    assert result["total_variants"] == 2
     assert result["provider_status"][0]["provider"] == "zxc"
     assert result["provider_status"][0]["status"] == "error"
     assert result["provider_status"][1]["provider"] == "movies-x8rr"
     assert result["provider_status"][1]["status"] == "ok"
-    assert result["provider_status"][2]["provider"] == "vidstuck"
-    assert result["provider_status"][3]["provider"] == "vyla-sdk"
+    assert result["provider_status"][2]["provider"] == "vyla-sdk"
+    assert result["provider_status"][2]["status"] == "ok"
     assert len(cache_writes) == 1
 
 
@@ -80,14 +76,10 @@ def test_all_provider_failures_return_empty_response_without_caching(monkeypatch
         cache_writes.append((key, value))
 
     monkeypatch.setattr(main, "fetch_zxc_sources", failed_zxc)
-    async def failed_vidstuck(_request):
-        raise RuntimeError("VidStuck timed out")
-
     async def failed_vyla(_request):
         raise RuntimeError("Vyla timed out")
 
     monkeypatch.setattr(main, "fetch_x8rr_sources", failed_x8rr)
-    monkeypatch.setattr(main, "fetch_vidstuck_sources", failed_vidstuck)
     monkeypatch.setattr(main, "fetch_vyla_sources", failed_vyla)
     monkeypatch.setattr(main.cache, "set_value", record_cache_write)
 
@@ -95,7 +87,7 @@ def test_all_provider_failures_return_empty_response_without_caching(monkeypatch
 
     assert result["status"] == "empty"
     assert result["results"] == []
-    assert len(result["provider_status"]) == 4
+    assert len(result["provider_status"]) == 3
     assert all(item["status"] == "error" for item in result["provider_status"])
     assert "No source providers returned playable streams." in result["message"]
     assert cache_writes == []
