@@ -91,8 +91,11 @@ def _normalize_track(item: Any, *, origin: str | None = None) -> Any:
     track = dict(item)
     url = _first(item.get("url"), item.get("link"), item.get("file"), item.get("src"))
     if url is not None:
-        track["url"] = url
-        track["url_details"] = describe_url(url)
+        url_details = describe_url(url)
+        track["url"] = url_details.get("upstream_url") or (
+            url if url_details.get("url_kind") != "unplayable_proxy" else None
+        )
+        track["url_details"] = url_details
     language = _first(
         item.get("language"), item.get("lang"), item.get("languageCode"),
         item.get("language_code"), item.get("langName"), item.get("name"),
@@ -199,9 +202,13 @@ def _variant(item: dict[str, Any], resolver_subtitles: list[dict[str, Any]] | No
     multi_langs = _language_values(item.get("multiLangs"))
     metadata = item.get("metadata") if isinstance(item.get("metadata"), dict) else {}
     request_headers = item.get("request_headers") or item.get("headers") or metadata.get("request_headers") or metadata.get("headers")
+    url_details = describe_url(url, request_headers if isinstance(request_headers, dict) else None)
+    playable_url = url_details.get("upstream_url") or (
+        url if url_details.get("url_kind") != "unplayable_proxy" else None
+    )
     return {
-        "url": url,
-        "url_details": describe_url(url, request_headers if isinstance(request_headers, dict) else None),
+        "url": playable_url,
+        "url_details": url_details,
         "quality": _first(
             infer_quality(
                 item.get("quality"), item.get("resolution"), item.get("height"),
