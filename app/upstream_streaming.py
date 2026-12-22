@@ -162,7 +162,7 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
         **auth_headers,
     }
     sequence = 0
-    variant_count = 0
+    latest_results: dict[str, dict[str, Any]] = {}
     started = False
 
     logger.info(
@@ -194,7 +194,11 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                 started = True
                 yield {"type": "upstream_started", "provider": provider, "upstream": event}
                 continue
-            if event_type in {"resolver_result", "result", "source", "resolver"}:
+            is_x8rr_progress_event = (
+                provider == "movies-x8rr"
+                and event_type in {"resolver_discovered", "resolver_validated"}
+            )
+            if event_type in {"resolver_result", "result", "source", "resolver"} or is_x8rr_progress_event:
                 raw_result = event.get("result")
                 if raw_result is None:
                     raw_result = event.get("data")
@@ -212,7 +216,8 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                 )
                 for result in results:
                     sequence += 1
-                    variant_count += len(result.get("variants") or [])
+                    result_key = str(result.get("id") or f"{provider}:{sequence}")
+                    latest_results[result_key] = result
                     yield {
                         "type": "resolver_result",
                         "provider": provider,
@@ -235,8 +240,11 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                     "type": "provider_summary",
                     "provider": provider,
                     "upstream_summary": event,
-                    "resolver_count": sequence,
-                    "variant_count": variant_count,
+                    "resolver_count": len(latest_results),
+                    "variant_count": sum(
+                        len(result.get("variants") or [])
+                        for result in latest_results.values()
+                    ),
                 }
                 break
             if event_type in {"stream_error", "error"}:
