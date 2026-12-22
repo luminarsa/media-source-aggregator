@@ -1,7 +1,7 @@
-"""Incremental SSE clients for external X8RR and Vyla services.
+"""WebSocket clients for incremental X8RR and VYLA resolver streams.
 
-The player connects to MSA over WebSocket. MSA uses each upstream's one-way
-SSE endpoint and forwards each normalized resolver result immediately.
+The player and internal resolver services use WebSockets. Each resolver result
+is normalized and yielded as soon as its upstream sends it.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import os
 from typing import Any
 from urllib.parse import quote
 
-import httpx
+from websockets.asyncio.client import connect
 
 from app.normalizer import filter_normalized_result, normalize_events
 from app.schemas import SourceRequest
@@ -29,12 +29,12 @@ def _endpoint(provider: str, request: SourceRequest) -> tuple[str, dict[str, str
         ).rstrip("/")
         if request.media_type == "tv":
             path = (
-                f"/api/stream/tv/{quote(request.tmdb_id, safe='')}/"
-                f"{request.season}/{request.episode}/events"
+                f"/api/ws/stream/tv/{quote(request.tmdb_id, safe='')}/"
+                f"{request.season}/{request.episode}"
             )
         else:
-            path = f"/api/stream/movie/{quote(request.tmdb_id, safe='')}/events"
-        return base + path, {}
+            path = f"/api/ws/stream/movie/{quote(request.tmdb_id, safe='')}"
+        return base.replace('https://', 'wss://').replace('http://', 'ws://') + path, {}
 
     if provider == "vyla-sdk":
         base = os.getenv(
@@ -42,60 +42,18 @@ def _endpoint(provider: str, request: SourceRequest) -> tuple[str, dict[str, str
         ).rstrip("/")
         if request.media_type == "tv":
             path = (
-                f"/api/v1/streams/tv/{quote(request.tmdb_id, safe='')}/"
-                f"{request.season}/{request.episode}/events"
+                f"/api/v1/ws/streams/tv/{quote(request.tmdb_id, safe='')}/"
+                f"{request.season}/{request.episode}"
             )
         else:
-            path = f"/api/v1/streams/movie/{quote(request.tmdb_id, safe='')}/events"
+            path = f"/api/v1/ws/streams/movie/{quote(request.tmdb_id, safe='')}"
         headers: dict[str, str] = {}
         api_key = os.getenv("VYLA_API_KEY", "").strip()
         if api_key:
             headers["x-api-key"] = api_key
-        return base + path, headers
+        return base.replace('https://', 'wss://').replace('http://', 'ws://') + path, headers
 
     raise ValueError(f"Unsupported incremental provider: {provider}")
-
-
-async def _iter_sse_events(response: httpx.Response):
-    """Yield JSON objects from SSE data frames, including multi-line data."""
-    data_lines: list[str] = []
-    event_name: str | None = None
-
-    async for line in response.aiter_lines():
-        if line == "":
-            if data_lines:
-                raw = "\n".join(data_lines)
-                try:
-                    payload = json.loads(raw)
-                except json.JSONDecodeError:
-                    logger.warning("upstream_sse_invalid_json event=%s", event_name)
-                    payload = None
-                if isinstance(payload, dict):
-                    if not payload.get("type") and event_name:
-                        payload["type"] = event_name
-                    yield payload
-            data_lines = []
-            event_name = None
-            continue
-
-        if line.startswith(":"):
-            continue
-        if line.startswith("event:"):
-            event_name = line[6:].strip()
-        elif line.startswith("data:"):
-            value = line[5:]
-            data_lines.append(value[1:] if value.startswith(" ") else value)
-
-    if data_lines:
-        raw = "\n".join(data_lines)
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError:
-            payload = None
-        if isinstance(payload, dict):
-            if not payload.get("type") and event_name:
-                payload["type"] = event_name
-            yield payload
 
 
 def _already_normalized(result: dict[str, Any]) -> bool:
@@ -200,110 +158,94 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
         raise ValueError(f"{provider} connect timeout must be greater than zero.")
 
     headers = {
-        "Accept": "text/event-stream",
-        "Cache-Control": "no-cache",
         "User-Agent": "Lumina-Media-Source-Aggregator/1.0",
         **auth_headers,
     }
-    timeout = httpx.Timeout(connect=connect_timeout, read=None, write=15, pool=15)
     sequence = 0
     variant_count = 0
     started = False
 
     logger.info(
-        "upstream_sse_started provider=%s media=%s tmdb=%s endpoint=%s",
+        "upstream_websocket_started provider=%s media=%s tmdb=%s endpoint=%s",
         provider, request.media_type, request.tmdb_id, endpoint,
     )
 
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        async with client.stream("GET", endpoint, headers=headers) as response:
-            response.raise_for_status()
-            content_type = response.headers.get("content-type", "").lower()
-            if "text/event-stream" not in content_type:
+    async with connect(
+        endpoint,
+        additional_headers=headers,
+        open_timeout=connect_timeout,
+        ping_interval=20,
+        ping_timeout=20,
+        close_timeout=5,
+        max_size=None,
+    ) as websocket:
+        async for raw in websocket:
+            try:
+                event = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                logger.warning("upstream_websocket_invalid_json provider=%s", provider)
+                continue
+            if not isinstance(event, dict):
+                continue
+            event_type = str(event.get("type") or "").lower()
+            if event_type in {"heartbeat", "ping"}:
+                continue
+            if event_type in {"request_started", "started"}:
+                started = True
+                yield {"type": "upstream_started", "provider": provider, "upstream": event}
+                continue
+            if event_type in {"resolver_result", "result", "source", "resolver"}:
+                raw_result = event.get("result")
+                if raw_result is None:
+                    raw_result = event.get("data")
+                if provider == "movies-x8rr" and raw_result is None and isinstance(event.get("streams"), list):
+                    raw_result = {
+                        "resolverId": event.get("resolverId"),
+                        "label": event.get("resolverName") or event.get("resolverId"),
+                        "streams": event.get("streams"),
+                        "cached": event.get("cached", False),
+                    }
+                results = (
+                    _normalize_x8rr_result(request, raw_result)
+                    if provider == "movies-x8rr"
+                    else _normalize_vyla_result(request, raw_result)
+                )
+                for result in results:
+                    sequence += 1
+                    variant_count += len(result.get("variants") or [])
+                    yield {
+                        "type": "resolver_result",
+                        "provider": provider,
+                        "sequence": sequence,
+                        "result": result,
+                    }
+                continue
+            if event_type in {"subtitle_update", "subtitles"}:
+                tracks = event.get("tracks") or event.get("subtitles") or []
+                if tracks:
+                    normalized = normalize_events(request, [{"type": "subtitles", "subtitles": tracks}])
+                    yield {
+                        "type": "subtitle_update",
+                        "provider": provider,
+                        "tracks": normalized.get("global_subtitles") or [],
+                    }
+                continue
+            if event_type in {"complete", "done", "upstream_complete"}:
+                yield {
+                    "type": "provider_summary",
+                    "provider": provider,
+                    "upstream_summary": event,
+                    "resolver_count": sequence,
+                    "variant_count": variant_count,
+                }
+                break
+            if event_type in {"stream_error", "error"}:
                 raise RuntimeError(
-                    f"{provider} streaming endpoint returned unexpected content-type "
-                    f"{content_type!r}; expected text/event-stream."
+                    str(event.get("error") or event.get("message") or
+                        f"{provider} reported a streaming error")[:500]
                 )
 
-            async for event in _iter_sse_events(response):
-                event_type = str(event.get("type") or "").lower()
-
-                if event_type in {"request_started", "started"}:
-                    started = True
-                    yield {
-                        "type": "upstream_started",
-                        "provider": provider,
-                        "upstream": event,
-                    }
-                    continue
-
-                if event_type in {"resolver_result", "result", "source", "resolver"}:
-                    raw_result = event.get("result")
-                    if raw_result is None:
-                        raw_result = event.get("data")
-
-                    # X8RR's SSE contract places resolver metadata and streams
-                    # directly on the event (resolverId, resolverName, streams).
-                    # This is also the shape used for cache-hit events; unlike
-                    # Vyla, it does not wrap the resolver in a "result" field.
-                    if (
-                        provider == "movies-x8rr"
-                        and raw_result is None
-                        and isinstance(event.get("streams"), list)
-                    ):
-                        raw_result = {
-                            "resolverId": event.get("resolverId"),
-                            "label": event.get("resolverName") or event.get("resolverId"),
-                            "streams": event.get("streams"),
-                            "cached": event.get("cached", False),
-                        }
-
-                    results = (
-                        _normalize_x8rr_result(request, raw_result)
-                        if provider == "movies-x8rr"
-                        else _normalize_vyla_result(request, raw_result)
-                    )
-                    for result in results:
-                        sequence += 1
-                        variant_count += len(result.get("variants") or [])
-                        yield {
-                            "type": "resolver_result",
-                            "provider": provider,
-                            "sequence": sequence,
-                            "result": result,
-                        }
-                    continue
-
-                if event_type in {"subtitle_update", "subtitles"}:
-                    tracks = event.get("tracks") or event.get("subtitles") or []
-                    if tracks:
-                        normalized = normalize_events(
-                            request, [{"type": "subtitles", "subtitles": tracks}]
-                        )
-                        yield {
-                            "type": "subtitle_update",
-                            "provider": provider,
-                            "tracks": normalized.get("global_subtitles") or [],
-                        }
-                    continue
-
-                if event_type in {"complete", "done", "upstream_complete"}:
-                    yield {
-                        "type": "provider_summary",
-                        "provider": provider,
-                        "upstream_summary": event,
-                        "resolver_count": sequence,
-                        "variant_count": variant_count,
-                    }
-                    break
-
-                if event_type in {"stream_error", "error"}:
-                    raise RuntimeError(
-                        str(event.get("error") or event.get("message") or
-                            f"{provider} reported a streaming error")[:500]
-                    )
-
     logger.info(
-        "upstream_sse_completed provider=%s media=%s tmdb=%s resolvers=%s started=%s",
+        "upstream_websocket_completed provider=%s media=%s tmdb=%s resolvers=%s started=%s",
         provider, request.media_type, request.tmdb_id, sequence, started,
     )
