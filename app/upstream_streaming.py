@@ -198,6 +198,19 @@ async def iter_provider_resolver_events(provider: str, request: SourceRequest):
                 provider == "movies-x8rr"
                 and event_type in {"resolver_discovered", "resolver_validated"}
             )
+            if is_x8rr_progress_event:
+                timing = event.get("timing") if isinstance(event.get("timing"), dict) else {}
+                logger.info(
+                    "upstream_resolver_progress provider=%s stage=%s resolver=%s discovery_ms=%s validation_ms=%s total_ms=%s discovered_at=%s validated_at=%s",
+                    provider,
+                    event_type,
+                    event.get("resolverId"),
+                    timing.get("discoveryMs"),
+                    timing.get("validationMs"),
+                    timing.get("totalMs"),
+                    timing.get("discoveredAt"),
+                    timing.get("validatedAt"),
+                )
             if event_type in {"resolver_result", "result", "source", "resolver"} or is_x8rr_progress_event:
                 raw_result = event.get("result")
                 if raw_result is None:
