@@ -90,14 +90,13 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
             })
 
     async def produce_incremental(provider: str) -> None:
-        count = 0
+        result_ids: set[str] = set()
         try:
             async def consume():
-                nonlocal count
                 async for event in iter_provider_resolver_events(provider, request):
-                    event_type = event.get("type")
-                    if event_type == "resolver_result":
-                        count += 1
+                    if event.get("type") == "resolver_result":
+                        result = event.get("result") or {}
+                        result_ids.add(str(result.get("id") or event.get("sequence") or len(result_ids) + 1))
                     await queue.put(event)
 
             await asyncio.wait_for(consume(), timeout=provider_deadline)
@@ -121,7 +120,7 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
             await queue.put({
                 "type": "provider_complete",
                 "provider": provider,
-                "resolver_count": count,
+                "resolver_count": len(result_ids),
             })
 
     tasks = [
@@ -131,8 +130,7 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
     ]
 
     completed = set()
-    resolver_count = 0
-    variant_count = 0
+    latest_results: dict[str, dict] = {}
     provider_errors = []
     try:
         while len(completed) < len(providers):
@@ -145,9 +143,9 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
             if message_type == "provider_complete":
                 completed.add(message["provider"])
             elif message_type == "resolver_result":
-                resolver_count += 1
                 result = message.get("result") or {}
-                variant_count += len(result.get("variants") or [])
+                result_key = f"{message.get('provider', 'unknown')}:{result.get('id') or message.get('sequence') or len(latest_results) + 1}"
+                latest_results[result_key] = result
             elif message_type == "provider_error":
                 provider_errors.append({
                     "provider": message.get("provider"),
@@ -159,8 +157,11 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
             "type": "complete",
             "completed_providers": len(completed),
             "total_providers": len(providers),
-            "total_resolvers": resolver_count,
-            "total_variants": variant_count,
+            "total_resolvers": len(latest_results),
+            "total_variants": sum(
+                len(result.get("variants") or [])
+                for result in latest_results.values()
+            ),
             "provider_errors": provider_errors,
             "success": variant_count > 0,
         })
