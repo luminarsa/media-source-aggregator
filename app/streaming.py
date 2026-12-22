@@ -153,17 +153,18 @@ async def _stream_sources(websocket: WebSocket, request: SourceRequest) -> None:
                 })
             await websocket.send_json(message)
 
+        final_variant_count = sum(
+            len(result.get("variants") or [])
+            for result in latest_results.values()
+        )
         await websocket.send_json({
             "type": "complete",
             "completed_providers": len(completed),
             "total_providers": len(providers),
             "total_resolvers": len(latest_results),
-            "total_variants": sum(
-                len(result.get("variants") or [])
-                for result in latest_results.values()
-            ),
+            "total_variants": final_variant_count,
             "provider_errors": provider_errors,
-            "success": variant_count > 0,
+            "success": final_variant_count > 0,
         })
     except WebSocketDisconnect:
         logger.info(
